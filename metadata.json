@@ -1,0 +1,6 @@
+{
+  "name": "FlightScope",
+  "description": "Tacview-inspired 3D flight analysis, ACMI telemetry playback, and aviation performance dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

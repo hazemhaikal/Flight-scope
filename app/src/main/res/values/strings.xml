@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">FlightScope</string>
+    <string name="nav_viewport">3D Scope</string>
+    <string name="nav_map">Map</string>
+    <string name="nav_analysis">Analysis</string>
+    <string name="nav_library">Files</string>
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_rewind">Rewind 10 seconds</string>
+    <string name="action_forward">Forward 10 seconds</string>
+    <string name="action_reset_view">Reset 3D camera</string>
+    <string name="action_import_acmi">Import Local ACMI</string>
+    <string name="cd_aircraft_marker">Aircraft tactical marker</string>
+    <string name="cd_compass_rose">Compass heading indicator</string>
+</resources>
