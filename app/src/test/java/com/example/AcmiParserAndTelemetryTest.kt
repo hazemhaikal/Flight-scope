@@ -79,8 +79,12 @@ class AcmiParserAndTelemetryTest {
         for (shape in com.example.domain.model.AircraftShape.entries) {
             val shapeBuf = mesh.meshForShape(shape)
             assertTrue("Shape $shape body should have >= 180 vertices, got ${shapeBuf.bodyVertexCount}", shapeBuf.bodyVertexCount >= 180)
-            assertTrue("Shape $shape accent should have >= 18 vertices, got ${shapeBuf.accentVertexCount}", shapeBuf.accentVertexCount >= 18)
-            assertTrue("Shape $shape afterburner/rotor should have >= 12 vertices, got ${shapeBuf.afterburnerVertexCount}", shapeBuf.afterburnerVertexCount >= 12)
+            // Textured models (Mi-24) carry canopy and rotors inside their textured parts, not in the accent/afterburner buffers.
+            val textured = com.example.engine.render3d.TexturedAircraftModel.forShape(shape) != null
+            if (!textured) {
+                assertTrue("Shape $shape accent should have >= 18 vertices, got ${shapeBuf.accentVertexCount}", shapeBuf.accentVertexCount >= 18)
+                assertTrue("Shape $shape afterburner/rotor should have >= 12 vertices, got ${shapeBuf.afterburnerVertexCount}", shapeBuf.afterburnerVertexCount >= 12)
+            }
             assertEquals(0, shapeBuf.bodyVertexCount % 3)
             assertEquals(0, shapeBuf.accentVertexCount % 3)
             assertEquals(0, shapeBuf.afterburnerVertexCount % 3)
@@ -123,8 +127,12 @@ class AcmiParserAndTelemetryTest {
             com.example.domain.model.AircraftShape.inferFromTrack("Raptor-1", "F-22A")
         )
         assertEquals(
-            com.example.domain.model.AircraftShape.HELICOPTER,
+            com.example.domain.model.AircraftShape.AH64_APACHE,
             com.example.domain.model.AircraftShape.inferFromTrack("Apache", "AH-64D")
+        )
+        assertEquals(
+            com.example.domain.model.AircraftShape.HELICOPTER,
+            com.example.domain.model.AircraftShape.inferFromTrack("Heli-1", "UH-60")
         )
 
         val enu = Projection3D.geoToEnuKm(

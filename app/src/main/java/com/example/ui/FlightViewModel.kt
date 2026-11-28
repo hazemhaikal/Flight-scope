@@ -16,6 +16,7 @@ import com.example.domain.analysis.FlightAnalysisEngine
 import com.example.domain.analysis.FlightComparisonReport
 import com.example.domain.model.AcmiGpxAssociation
 import com.example.domain.model.AircraftShape
+import com.example.engine.convert.TrackExporter
 import com.example.engine.render3d.RendererDiagnosticsSnapshot
 import com.example.domain.model.AircraftTrack
 import com.example.domain.model.CameraPreset
@@ -52,6 +53,18 @@ import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.sin
 
+enum class ExportFormat(val label: String, val extension: String, val mimeType: String) {
+    CSV("CSV (spreadsheet)", "csv", "text/csv"),
+    GPX("GPX (GPS track)", "gpx", "application/gpx+xml")
+}
+
+/** A user request to save a library recording as a file. [isGpxSource] picks the library list. */
+data class ExportRequest(
+    val recordingId: String,
+    val isGpxSource: Boolean,
+    val format: ExportFormat
+)
+
 sealed interface LibraryStatusMessage {
     data class Success(val text: String) : LibraryStatusMessage
     data class Error(val text: String) : LibraryStatusMessage
@@ -76,6 +89,10 @@ data class FlightScopeUiState(
     val mapDownloadState: MapDownloadState = MapDownloadState.Idle,
     val analysisBundle: FlightAnalysisBundle? = null,
     val selectedAnalysisSeriesType: AnalysisSeriesType = AnalysisSeriesType.ALTITUDE_VS_TIME,
+    val customChartChannels: List<com.example.domain.analysis.ChartChannel> = listOf(com.example.domain.analysis.ChartChannel.ALTITUDE),
+    val measureIndexA: Int? = null,
+    val measureIndexB: Int? = null,
+    val customChartXAxis: com.example.domain.analysis.ChartXAxis = com.example.domain.analysis.ChartXAxis.TIME,
     val chartZoomFactor: Float = 1.0f,
     val chartPanFraction: Float = 0.0f,
     val comparisonRefA: ComparisonSourceRef? = null,
@@ -516,7 +533,7 @@ class FlightViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { state ->
             val pb = state.playback
             val yawRad = Math.toRadians(pb.cameraYawDeg.toDouble())
-            val scaleKmPerPx = 0.025f / pb.cameraZoom.coerceIn(0.25f, 28.0f)
+            val scaleKmPerPx = 0.025f / pb.cameraZoom.coerceIn(0.25f, 600.0f)
             val cosY = cos(yawRad).toFloat()
             val sinY = sin(yawRad).toFloat()
 
@@ -554,7 +571,7 @@ class FlightViewModel(application: Application) : AndroidViewModel(application) 
             val pb = state.playback
             state.copy(
                 playback = pb.copy(
-                    cameraZoom = (pb.cameraZoom * zoomFactor).coerceIn(0.25f, 28.0f)
+                    cameraZoom = (pb.cameraZoom * zoomFactor).coerceIn(0.25f, 600.0f)
                 )
             )
         }
@@ -810,11 +827,7 @@ class FlightViewModel(application: Application) : AndroidViewModel(application) 
     fun cycleAircraftScaleMultiplier() {
         _uiState.update { state ->
             val cur = state.playback.aircraftScaleMultiplier
-            val next = when {
-                cur < 1.3f -> 1.8f
-                cur < 2.2f -> 2.8f
-                else -> 1.0f
-            }
+            val next = com.example.engine.render3d.AircraftScale.nextMode(cur)
             state.copy(playback = state.playback.copy(aircraftScaleMultiplier = next))
         }
     }
@@ -987,6 +1000,57 @@ class FlightViewModel(application: Application) : AndroidViewModel(application) 
             repository.saveAssociation(updated)
             val loadedAssoc = repository.loadAssociations()
             _uiState.update { it.copy(associations = loadedAssoc) }
+        }
+    }
+
+    /** Suggested file name for the system "save as" dialog. */
+    fun suggestedExportName(request: ExportRequest): String {
+        val state = _uiState.value
+        val base = if (request.isGpxSource) {
+            state.gpxRecordings.firstOrNull { it.id == request.recordingId }?.title
+        } else {
+            state.flights.firstOrNull { it.id == request.recordingId }?.title
+        } ?: "flightscope_export"
+        val clean = base.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_').take(60).ifBlank { "flightscope_export" }
+        return "$clean.${request.format.extension}"
+    }
+
+    /** Streams the chosen recording as CSV or GPX into the file the user picked (Storage Access Framework). */
+    fun exportRecording(request: ExportRequest, destination: Uri) {
+        viewModelScope.launch {
+            val state = _uiState.value
+            val gpx = if (request.isGpxSource) state.gpxRecordings.firstOrNull { it.id == request.recordingId } else null
+            val flight = if (!request.isGpxSource) state.flights.firstOrNull { it.id == request.recordingId } else null
+            if (gpx == null && flight == null) {
+                _uiState.update { it.copy(statusMessage = LibraryStatusMessage.Error("Export failed: recording is no longer in the library.")) }
+                return@launch
+            }
+            if (flight != null && request.format == ExportFormat.GPX) {
+                _uiState.update { it.copy(statusMessage = LibraryStatusMessage.Error("ACMI flights can be exported as CSV only for now.")) }
+                return@launch
+            }
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val out = getApplication<Application>().contentResolver.openOutputStream(destination, "wt")
+                        ?: error("Cannot open the chosen file for writing.")
+                    out.bufferedWriter(Charsets.UTF_8).use { w ->
+                        when {
+                            gpx != null && request.format == ExportFormat.GPX -> TrackExporter.gpxToGpx(gpx, w)
+                            gpx != null -> TrackExporter.gpxToCsv(gpx, w)
+                            else -> TrackExporter.flightToCsv(flight!!, w)
+                        }
+                    }
+                }
+            }
+            val name = gpx?.title ?: flight?.title.orEmpty()
+            _uiState.update {
+                it.copy(
+                    statusMessage = result.fold(
+                        onSuccess = { LibraryStatusMessage.Success("Exported \"$name\" as ${request.format.extension.uppercase()}.") },
+                        onFailure = { e -> LibraryStatusMessage.Error("Export failed: ${e.message ?: "unknown error"}") }
+                    )
+                )
+            }
         }
     }
 
@@ -1198,6 +1262,58 @@ class FlightViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(selectedAnalysisSeriesType = type) }
     }
 
+    fun toggleCustomChartChannel(ch: com.example.domain.analysis.ChartChannel) {
+        _uiState.update { st ->
+            val cur = st.customChartChannels
+            val next = if (ch in cur) cur - ch else (cur + ch).takeLast(6)
+            st.copy(customChartChannels = next)
+        }
+    }
+
+    /** The track the custom charts currently describe: the selected ACMI aircraft or the selected GPX track. */
+    fun currentChartSource(): com.example.domain.analysis.ChartSource? = chartSourceFor(_uiState.value)
+
+    /** Writes the selected chart properties as CSV into the file the user picked. */
+    fun exportChartCsv(destination: Uri) {
+        viewModelScope.launch {
+            val st = _uiState.value
+            val src = chartSourceFor(st)
+            if (src == null) {
+                _uiState.update { it.copy(statusMessage = LibraryStatusMessage.Error("Chart export failed: no chartable track is loaded.")) }
+                return@launch
+            }
+            val chans = st.customChartChannels.filter { it in src.channels }
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    val out = getApplication<Application>().contentResolver.openOutputStream(destination, "wt")
+                        ?: error("Cannot open the chosen file for writing.")
+                    out.bufferedWriter(Charsets.UTF_8).use { w -> com.example.domain.analysis.ChartCsvExporter.toCsv(src, chans, w) }
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    statusMessage = result.fold(
+                        onSuccess = { LibraryStatusMessage.Success("Exported ${chans.size} chart properties for \"${src.label}\" as CSV.") },
+                        onFailure = { e -> LibraryStatusMessage.Error("Chart export failed: ${e.message ?: "unknown error"}") }
+                    )
+                )
+            }
+        }
+    }
+
+    fun suggestedChartExportName(): String {
+        val label = currentChartSource()?.label ?: "chart"
+        val clean = label.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_').take(50).ifBlank { "chart" }
+        return "${clean}_chart_data.csv"
+    }
+
+    fun setMeasurePointA(index: Int) { _uiState.update { it.copy(measureIndexA = index) } }
+    fun setMeasurePointB(index: Int) { _uiState.update { it.copy(measureIndexB = index) } }
+
+    fun selectCustomChartXAxis(ax: com.example.domain.analysis.ChartXAxis) {
+        _uiState.update { it.copy(customChartXAxis = ax) }
+    }
+
     fun adjustChartZoom(multiplier: Float) {
         _uiState.update { state ->
             val nextZoom = (state.chartZoomFactor * multiplier).coerceIn(1.0f, 8.0f)
@@ -1302,4 +1418,16 @@ class FlightViewModel(application: Application) : AndroidViewModel(application) 
         comparisonJob?.cancel()
         super.onCleared()
     }
+}
+
+
+/** Shared by the Analysis screen and chart export so both describe the same track. */
+fun chartSourceFor(st: FlightScopeUiState): com.example.domain.analysis.ChartSource? {
+    val flight = st.activeFlight
+    if (flight != null) {
+        val t = flight.tracks.firstOrNull { it.id == st.analysisAircraftFilterId } ?: flight.tracks.firstOrNull()
+        return t?.let { com.example.domain.analysis.ChartChannelCatalog.sourceFor(it) }
+    }
+    val gpx = st.activeStandaloneGpx ?: return null
+    return gpx.selectedTrack(st.selectedGpxTrackIndex)?.let { com.example.domain.analysis.ChartChannelCatalog.sourceFor(it) }
 }

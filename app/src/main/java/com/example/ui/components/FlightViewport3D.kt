@@ -7,6 +7,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -125,6 +127,8 @@ fun FlightViewport3D(
     onCycleTerrainRelief: (() -> Unit)? = null,
     onCycleAircraftScale: (() -> Unit)? = null,
     onCycleGroundCalibration: (() -> Unit)? = null,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -391,6 +395,17 @@ fun FlightViewport3D(
         }
     }
 
+    var isRecordingUi by remember { mutableStateOf(false) }
+    var recSeconds by remember { mutableStateOf(0) }
+    LaunchedEffect(isRecordingUi) {
+        while (isRecordingUi) {
+            recSeconds = glSurfaceView.recordingSeconds()
+            kotlinx.coroutines.delay(500)
+        }
+        recSeconds = 0
+    }
+    fun toast(msg: String) = android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -400,17 +415,53 @@ fun FlightViewport3D(
         val hasGpxInScene = gpxRecording != null && gpxOverlayAllowed
         val hasAnySceneData = recording != null || hasGpxInScene
 
+        // Real ground elevation for the loaded track(s): fetched once per file, then used for AGL.
+        androidx.compose.runtime.LaunchedEffect(recording?.id, gpxRecording?.id) {
+            val lats = ArrayList<Double>(); val lons = ArrayList<Double>()
+            gpxRecording?.tracks?.forEach { t -> t.points.forEach { lats.add(it.latitude); lons.add(it.longitude) } }
+            recording?.tracks?.forEach { t -> t.samples.forEach { lats.add(it.latitude); lons.add(it.longitude) } }
+            if (lats.isNotEmpty()) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        com.example.data.map.TerrainTileLoader.ensure(context.applicationContext, lats.min(), lats.max(), lons.min(), lons.max())
+                    }
+                }
+                // Tell the HUD that terrain data changed so a paused view refreshes AGL (it is not Compose state).
+                demTickState.intValue = com.example.domain.geo.TerrainElevation.version
+            }
+        }
+
+        val sunNow = sunForScene(
+            recording, selectedTrack, gpxCurrentPoint, playback.currentTimeSeconds
+        )
+        val lightAutoNow = com.example.domain.model.LightPrefs.mode == com.example.domain.model.LightMode.AUTO && sunNow != null
+
         // Real-time OpenGL ES 2.0 3D World Surface (renders empty world when no ACMI or GPX is loaded)
         AndroidView(
             factory = { glSurfaceView },
             update = { view ->
+                view.overlayLines = buildRecordingOverlay(
+                    recording, selectedTrack, gpxCurrentPoint,
+                    if (gpxOverlayAllowed) gpxRecording?.selectedTrack(selectedGpxTrackIndex) else null,
+                    playback.currentTimeSeconds
+                )
                 view.updateScene(
                     recording = recording,
                     gpxRecording = gpxRecording,
                     gpxCurrentPoint = gpxCurrentPoint,
                     selectedGpxTrackIndex = selectedGpxTrackIndex,
                     gpxOverlayAllowed = gpxOverlayAllowed,
-                    playback = playback
+                    playback = playback.copy(
+                        trailColorMode = com.example.domain.model.TrailColorPrefs.mode,
+                        radarMode = com.example.domain.model.OverlayPrefs.radarMode,
+                        lightAuto = lightAutoNow,
+                        sunAzimuthDeg = (sunNow?.azimuthDeg ?: 40.0).toFloat(),
+                        sunElevationDeg = (sunNow?.elevationDeg ?: 60.0).toFloat(),
+                        radarRangeKm = com.example.domain.model.RadarRanges.km(
+                            com.example.domain.model.OverlayPrefs.radarRangeIndex, com.example.domain.geo.UnitDisplay.metric
+                        ),
+                        compareAircraftId = com.example.domain.model.OverlayPrefs.compareAircraftId
+                    )
                 )
             },
             modifier = Modifier.fillMaxSize()
@@ -626,13 +677,19 @@ fun FlightViewport3D(
             }
 
             // Bottom-Left Compact Active Gesture & 3D Terrain / Aircraft Scale Quick Controls
-            Row(
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
+                    .fillMaxWidth(0.64f)
                     .padding(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                CompareReadout(recording = recording, playback = playback, selectedTrack = selectedTrack)
+                TrailLegend(
+                    mode = com.example.domain.model.TrailColorPrefs.mode,
+                    track = selectedTrack,
+                    gpxTrack = if (selectedTrack == null) effectiveGpxForScene?.selectedTrack(selectedGpxTrackIndex) else null
+                )
                 Surface(
                     color = HudPanelSurface.copy(alpha = 0.80f),
                     shape = RoundedCornerShape(6.dp),
@@ -643,7 +700,7 @@ fun FlightViewport3D(
                     val hint = if (recording != null) {
                         "GL3D • $dragAction"
                     } else {
-                        "GL3D GPX • $dragAction"
+                        "GL3D GPX • ATT EST • $dragAction"
                     }
                     Text(
                         text = hint,
@@ -653,6 +710,11 @@ fun FlightViewport3D(
                     )
                 }
 
+                Row(
+                    modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                 if (onCycleGroundCalibration != null) {
                     val calLabel = playback.groundCalibrationMode.shortLabel
                     val calActive = playback.groundCalibrationMode != com.example.domain.model.GroundCalibrationMode.RAW_MSL
@@ -681,8 +743,8 @@ fun FlightViewport3D(
                 if (onCycleTerrainRelief != null) {
                     val reliefLabel = when {
                         playback.terrainReliefScale < 0.1f -> "TERR FLAT"
-                        playback.terrainReliefScale < 1.5f -> "TERR 3D 1x"
-                        else -> "TERR 3D 2x"
+                        playback.terrainReliefScale < 1.5f -> "TERR SIM 1x"
+                        else -> "TERR SIM 2x"
                     }
                     val reliefActive = playback.terrainReliefScale >= 0.1f
                     Surface(
@@ -708,11 +770,7 @@ fun FlightViewport3D(
                 }
 
                 if (onCycleAircraftScale != null && (recording != null || hasGpxInScene)) {
-                    val scaleLabel = when {
-                        playback.aircraftScaleMultiplier < 1.3f -> "JET 1x"
-                        playback.aircraftScaleMultiplier < 2.2f -> "JET 2x"
-                        else -> "JET 3x"
-                    }
+                    val scaleLabel = com.example.engine.render3d.AircraftScale.label(playback.aircraftScaleMultiplier)
                     val boosted = playback.aircraftScaleMultiplier >= 1.3f
                     Surface(
                         color = if (boosted) HudCyan.copy(alpha = 0.20f) else HudPanelSurface.copy(alpha = 0.84f),
@@ -734,6 +792,179 @@ fun FlightViewport3D(
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
                         )
                     }
+                }
+
+                if (recording != null || hasGpxInScene) {
+                    val trailMode = com.example.domain.model.TrailColorPrefs.mode
+                    val trailOn = trailMode != com.example.domain.model.TrailColorMode.TRACK
+                    Surface(
+                        color = if (trailOn) AmberCaution.copy(alpha = 0.20f) else HudPanelSurface.copy(alpha = 0.84f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(1.dp, if (trailOn) AmberCaution else RadarGridLine.copy(alpha = 0.8f), RoundedCornerShape(6.dp))
+                            .clickable { com.example.domain.model.TrailColorPrefs.cycle() }
+                            .testTag("viewport_trail_color_button")
+                    ) {
+                        Text(
+                            text = trailMode.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (trailOn) AmberCaution else TextSecondary,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+                        )
+                    }
+
+                }
+
+                if (recording != null || hasGpxInScene) {
+                    val lightMode = com.example.domain.model.LightPrefs.mode
+                    val lightText = when {
+                        lightMode == com.example.domain.model.LightMode.DAY -> lightMode.label
+                        sunNow == null -> "LIGHT: AUTO (NO TIME)"
+                        else -> "LIGHT: AUTO " + com.example.domain.model.SceneLighting.phaseName(sunNow.elevationDeg)
+                    }
+                    Surface(
+                        color = if (lightAutoNow) AvionicsGreen.copy(alpha = 0.20f) else HudPanelSurface.copy(alpha = 0.84f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(1.dp, if (lightAutoNow) AvionicsGreen else RadarGridLine.copy(alpha = 0.8f), RoundedCornerShape(6.dp))
+                            .clickable { com.example.domain.model.LightPrefs.mode = lightMode.next() }
+                            .testTag("viewport_light_button")
+                    ) {
+                        Text(
+                            text = lightText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (lightAutoNow) AvionicsGreen else TextSecondary,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                if (recording != null || hasGpxInScene) {
+                    val radarMode = com.example.domain.model.OverlayPrefs.radarMode
+                    val radarOn = radarMode != com.example.domain.model.RadarMode.OFF
+                    Surface(
+                        color = if (radarOn) AvionicsGreen.copy(alpha = 0.20f) else HudPanelSurface.copy(alpha = 0.84f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(1.dp, if (radarOn) AvionicsGreen else RadarGridLine.copy(alpha = 0.8f), RoundedCornerShape(6.dp))
+                            .clickable { com.example.domain.model.OverlayPrefs.radarMode = radarMode.next() }
+                            .testTag("viewport_radar_button")
+                    ) {
+                        Text(
+                            text = radarMode.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (radarOn) AvionicsGreen else TextSecondary,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+                        )
+                    }
+                    if (radarOn) {
+                        Surface(
+                            color = AvionicsGreen.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .border(1.dp, AvionicsGreen, RoundedCornerShape(6.dp))
+                                .clickable { com.example.domain.model.OverlayPrefs.cycleRange() }
+                                .testTag("viewport_radar_range_button")
+                        ) {
+                            Text(
+                                text = "RNG " + com.example.domain.model.RadarRanges.label(
+                                    com.example.domain.model.OverlayPrefs.radarRangeIndex, com.example.domain.geo.UnitDisplay.metric
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AvionicsGreen,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (recording != null && recording.tracks.size >= 2) {
+                    val selId = selectedTrack?.id
+                    val others = recording.tracks.filter { it.id != selId }
+                    val cmpTrack = others.firstOrNull { it.id == com.example.domain.model.OverlayPrefs.compareAircraftId }
+                    Surface(
+                        color = if (cmpTrack != null) AmberCaution.copy(alpha = 0.20f) else HudPanelSurface.copy(alpha = 0.84f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(1.dp, if (cmpTrack != null) AmberCaution else RadarGridLine.copy(alpha = 0.8f), RoundedCornerShape(6.dp))
+                            .clickable {
+                                // cycle: off -> each other aircraft -> off
+                                val idx = others.indexOfFirst { it.id == com.example.domain.model.OverlayPrefs.compareAircraftId }
+                                com.example.domain.model.OverlayPrefs.compareAircraftId =
+                                    if (idx < 0) others.firstOrNull()?.id ?: ""
+                                    else others.getOrNull(idx + 1)?.id ?: ""
+                            }
+                            .testTag("viewport_compare_button")
+                    ) {
+                        Text(
+                            text = if (cmpTrack != null) "CMP: ${cmpTrack.callsign}" else "CMP: OFF",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (cmpTrack != null) AmberCaution else TextSecondary,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
+                if (recording != null || hasGpxInScene) {
+                    Surface(
+                        color = HudPanelSurface.copy(alpha = 0.84f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(1.dp, RadarGridLine.copy(alpha = 0.8f), RoundedCornerShape(6.dp))
+                            .clickable {
+                                glSurfaceView.takeSnapshot { loc, err ->
+                                    toast(if (loc != null) "Saved snapshot: $loc" else "Snapshot failed: ${err ?: "unknown"}")
+                                }
+                            }
+                            .testTag("viewport_snapshot_button")
+                    ) {
+                        Text(
+                            text = "SNAP",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = HudCyan,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+                        )
+                    }
+
+                    Surface(
+                        color = if (isRecordingUi) androidx.compose.ui.graphics.Color(0xFFB71C1C).copy(alpha = 0.55f) else HudPanelSurface.copy(alpha = 0.84f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(
+                                1.dp,
+                                if (isRecordingUi) androidx.compose.ui.graphics.Color(0xFFFF5252) else RadarGridLine.copy(alpha = 0.8f),
+                                RoundedCornerShape(6.dp)
+                            )
+                            .clickable {
+                                if (!isRecordingUi) {
+                                    glSurfaceView.startRecording { err ->
+                                        if (err == null) { isRecordingUi = true; toast("Recording the 3D view. Tap again to stop.") }
+                                        else toast("Cannot record: $err")
+                                    }
+                                } else {
+                                    isRecordingUi = false
+                                    glSurfaceView.stopRecording { loc, err ->
+                                        if (loc != null) toast("Saved video: $loc") else if (err != null) toast(err)
+                                    }
+                                }
+                            }
+                            .testTag("viewport_record_button")
+                    ) {
+                        Text(
+                            text = if (isRecordingUi) "STOP %d:%02d".format(recSeconds / 60, recSeconds % 60) else "REC",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isRecordingUi) androidx.compose.ui.graphics.Color.White else HudCyan,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+                        )
+                    }
+                }
                 }
             }
 
@@ -798,6 +1029,21 @@ fun FlightViewport3D(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             val isPanMode = playback.gestureMode == ViewportGestureMode.PAN
+            if (onToggleFullscreen != null) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 30.dp, height = 30.dp)
+                        .clickable { onToggleFullscreen() }
+                        .testTag("viewport_fullscreen_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (isFullscreen) "EXIT" else "FULL",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AmberCaution
+                    )
+                }
+            }
             IconButton(
                 onClick = {
                     onToggleGestureMode(
@@ -937,20 +1183,20 @@ private fun MiniAttitudeOverlay(
             }
             Column {
                 val hdgTag = if (hasRecordedHeading) "HDG" else "TRK"
-                val spdTag = if (hasRecordedTas) "KT TAS" else "KT GS"
+                val spdTag = if (hasRecordedTas) (if (com.example.domain.geo.UnitDisplay.metric) "KMH TAS" else "KT TAS") else (if (com.example.domain.geo.UnitDisplay.metric) "KMH GS" else "KT GS")
                 Text(
-                    text = String.format(Locale.US, "%s %03.0f° • %.0f %s • %s", hdgTag, headingDeg, speedKnots, spdTag, cameraPreset.label),
+                    text = String.format(Locale.US, "%s %03.0f° • %.0f %s • %s", hdgTag, headingDeg, com.example.domain.geo.UnitDisplay.speedValue(speedKnots), spdTag, cameraPreset.label),
                     style = MaterialTheme.typography.labelSmall,
                     color = HudCyan
                 )
                 Text(
                     text = String.format(
                         Locale.US,
-                        "P%+.0f° R%+.0f° • %.0fft (%+.0f fpm)",
+                        "P%+.0f° R%+.0f° • %s (%s)",
                         pitchDeg,
                         rollDeg,
-                        altitudeFeet,
-                        verticalSpeedFpm
+                        com.example.domain.geo.UnitDisplay.altitudeFt(altitudeFeet),
+                        com.example.domain.geo.UnitDisplay.verticalSpeedFpm(verticalSpeedFpm)
                     ),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary
@@ -978,10 +1224,12 @@ private fun MiniGpxOverlay(
                 String.format(Locale.US, "COG %03.0f° (CALC)", it)
             } ?: "COG -- (CALC)"
             val spdPart = point.calculatedGroundSpeedKnots?.let {
-                String.format(Locale.US, " • %.0f KT", it)
+                " • " + com.example.domain.geo.UnitDisplay.speedKt(it).uppercase()
             } ?: ""
+            val demTick = demTickState.intValue
             val eleText = point.elevationMeters?.let {
-                String.format(Locale.US, "ELE %.0fm (%d ft)$spdPart", it, (it * 3.28084).toInt())
+                val agl = com.example.domain.geo.TerrainElevation.aglMeters(point.latitude, point.longitude, it)
+                "MSL ${com.example.domain.geo.UnitDisplay.altitudeM(it)}" + (agl?.let { a -> " • AGL ${com.example.domain.geo.UnitDisplay.altitudeM(a)}" } ?: (if (demTick >= 0) " • AGL N/A" else "")) + spdPart
             } ?: "ELE N/A (MEAS)$spdPart"
             Text(
                 text = "$cogText • ${cameraPreset.label}",
@@ -996,3 +1244,168 @@ private fun MiniGpxOverlay(
         }
     }
 }
+
+
+/** Color-scale legend for speed/altitude trails (hidden in TRACK mode). Uses the app's unit setting. */
+@Composable
+private fun TrailLegend(
+    mode: com.example.domain.model.TrailColorMode,
+    track: com.example.domain.model.AircraftTrack?,
+    gpxTrack: com.example.domain.model.GpxTrack?
+) {
+    if (mode == com.example.domain.model.TrailColorMode.TRACK) return
+    val range = remember(mode, track?.id, track?.samples?.size, gpxTrack) {
+        when {
+            track != null -> com.example.domain.model.TrailColoring.rangeOf(track, mode)
+            gpxTrack != null -> com.example.domain.model.TrailColoring.rangeOf(gpxTrack, mode)
+            else -> null
+        }
+    } ?: return
+    val speed = mode == com.example.domain.model.TrailColorMode.SPEED
+    fun fmt(v: Float): String =
+        if (speed) com.example.domain.geo.UnitDisplay.speedKt(v.toDouble()) else com.example.domain.geo.UnitDisplay.altitudeM(v.toDouble())
+    val stops = remember {
+        (0..8).map { i ->
+            val c = FloatArray(3)
+            com.example.domain.model.TrailColoring.ramp(i / 8f, c, 0)
+            androidx.compose.ui.graphics.Color(c[0], c[1], c[2])
+        }
+    }
+    Surface(
+        color = HudPanelSurface.copy(alpha = 0.82f),
+        shape = RoundedCornerShape(6.dp),
+        modifier = Modifier
+            .border(1.dp, RadarGridLine.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+            .testTag("trail_color_legend")
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)) {
+            Text(
+                text = if (speed) "GROUND SPEED" else "ALTITUDE (MSL)",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
+            Box(
+                modifier = Modifier
+                    .size(width = 120.dp, height = 7.dp)
+                    .background(androidx.compose.ui.graphics.Brush.horizontalGradient(stops))
+            )
+            Row(modifier = Modifier.width(120.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(fmt(range.first), style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                Spacer(Modifier.width(8.dp))
+                Text(fmt(range.second), style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+            }
+        }
+    }
+}
+
+
+/** Two-aircraft comparison readout: range, bearing, altitude difference, relative speed, closure and closest approach. */
+@Composable
+private fun CompareReadout(
+    recording: com.example.domain.model.FlightRecording?,
+    playback: com.example.domain.model.PlaybackUiState,
+    selectedTrack: com.example.domain.model.AircraftTrack?
+) {
+    val targetId = com.example.domain.model.OverlayPrefs.compareAircraftId
+    if (recording == null || selectedTrack == null || targetId.isEmpty() || targetId == selectedTrack.id) return
+    val target = recording.tracks.firstOrNull { it.id == targetId } ?: return
+    val r = com.example.domain.analysis.PairGeometry.at(selectedTrack, target, playback.currentTimeSeconds)
+    val U = com.example.domain.geo.UnitDisplay
+    Surface(
+        color = HudPanelSurface.copy(alpha = 0.86f),
+        shape = RoundedCornerShape(6.dp),
+        modifier = Modifier
+            .border(1.dp, AmberCaution.copy(alpha = 0.8f), RoundedCornerShape(6.dp))
+            .testTag("compare_readout")
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)) {
+            Text(
+                text = "${selectedTrack.callsign} \u2192 ${target.callsign}",
+                style = MaterialTheme.typography.labelSmall,
+                color = AmberCaution
+            )
+            if (r == null) {
+                Text("not both active at this time", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            } else {
+                val rel = r.bearingRelativeDeg
+                val relTxt = (if (rel >= 0) "R " else "L ") + "%03d".format(Math.round(Math.abs(rel)).toInt())
+                val dAlt = r.deltaAltMeters
+                val closing = r.closureKnots >= 0
+                val lines = listOf(
+                    "RNG ${U.distanceKm(r.slantKm, 2)}  (GND ${U.distanceKm(r.groundKm, 2)})",
+                    "BRG %03d\u00b0  REL %s".format(Math.round(r.bearingTrueDeg).toInt() % 360, relTxt),
+                    "ALT DIFF " + (if (dAlt >= 0) "+" else "-") + U.altitudeM(Math.abs(dAlt)),
+                    "REL SPD ${U.speedKt(r.relativeSpeedKnots)}",
+                    (if (closing) "CLOSING " else "OPENING ") + U.speedKt(Math.abs(r.closureKnots)) +
+                        (if (r.timeToCpaSeconds != null && r.cpaKm != null) "  CPA ${Math.round(r.timeToCpaSeconds).toInt()}s ${U.distanceKm(r.cpaKm, 2)}" else "")
+                )
+                lines.forEach {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                }
+            }
+        }
+    }
+}
+
+
+/** Lines for the recorded-video data panel, for the selected ACMI aircraft or else the loaded GPX aircraft. */
+private fun buildRecordingOverlay(
+    recording: com.example.domain.model.FlightRecording?,
+    selectedTrack: com.example.domain.model.AircraftTrack?,
+    gpxPoint: com.example.domain.model.GpxTrackPoint?,
+    gpxTrack: com.example.domain.model.GpxTrack?,
+    timeSeconds: Double
+): List<String> {
+    val track = selectedTrack ?: recording?.tracks?.firstOrNull()
+    if (recording != null && track != null) {
+        val s = com.example.domain.model.TelemetryInterpolator.sampleAt(track, timeSeconds)
+            ?: if (timeSeconds <= track.createdAtSeconds) track.samples.firstOrNull() else track.samples.lastOrNull()
+        if (s != null) {
+            val tas = s.recordedTasKnots
+            return com.example.domain.analysis.RecordingOverlayText.build(
+                callsign = track.callsign, type = track.aircraftType,
+                altitudeMeters = s.altitudeMeters,
+                speedKnots = tas ?: s.groundSpeedKnots,
+                speedLabel = if (tas != null) "TAS" else "GS",
+                headingDeg = s.recordedHeadingDeg ?: s.calculatedTrackDeg ?: s.headingDeg,
+                verticalSpeedFpm = s.verticalSpeedFpm,
+                lat = s.latitude, lon = s.longitude, timeSeconds = timeSeconds
+            )
+        }
+    }
+    if (gpxPoint != null && gpxTrack != null) {
+        return com.example.domain.analysis.RecordingOverlayText.build(
+            callsign = gpxTrack.name, type = gpxTrack.aircraftType,
+            altitudeMeters = gpxPoint.elevationMeters,
+            speedKnots = gpxPoint.calculatedGroundSpeedKnots, speedLabel = "GS",
+            headingDeg = gpxPoint.calculatedTrackDeg, verticalSpeedFpm = null,
+            lat = gpxPoint.latitude, lon = gpxPoint.longitude, timeSeconds = timeSeconds
+        )
+    }
+    return emptyList()
+}
+
+/** Sun position at the scene's current time and place, or null when the recording has no absolute time. */
+private fun sunForScene(
+    recording: com.example.domain.model.FlightRecording?,
+    selectedTrack: com.example.domain.model.AircraftTrack?,
+    gpxPoint: com.example.domain.model.GpxTrackPoint?,
+    timeSeconds: Double
+): com.example.domain.analysis.SunPosition? {
+    val ref = recording?.referenceTimeEpochMs
+    if (recording != null && ref != null) {
+        val track = selectedTrack ?: recording.tracks.firstOrNull()
+        val s = track?.let { com.example.domain.model.TelemetryInterpolator.sampleAt(it, timeSeconds) }
+        val lat = s?.latitude ?: recording.referenceLat
+        val lon = s?.longitude ?: recording.referenceLon
+        return com.example.domain.analysis.SolarPosition.compute(lat, lon, ref + (timeSeconds * 1000.0).toLong())
+    }
+    val ms = gpxPoint?.epochMillis
+    if (gpxPoint != null && ms != null) {
+        return com.example.domain.analysis.SolarPosition.compute(gpxPoint.latitude, gpxPoint.longitude, ms)
+    }
+    return null
+}
+
+/** Bumped when terrain tiles finish loading so HUD text that reads [com.example.domain.geo.TerrainElevation] recomposes. */
+internal val demTickState = androidx.compose.runtime.mutableIntStateOf(0)

@@ -1,0 +1,6 @@
+atlas atlas.jpg
+body body.f32
+rotor rotor0.f32 0.00012 0.15335 0.38741 0.0000 1.0000 0.0000 -16.000
+rotor rotor1.f32 -0.09318 0.04238 -0.97246 -1.0000 0.0000 0.0000 -30.000
+nav -0.387 0.000 -0.228 0.387 0.000 -0.228 0.000 0.413 -1.083
+credit AH-64D model: "AH-64D Apache Longbow" by ttfh3500 . Source: https://sketchfab.com/3d-models/ah-64d-apache-longbow-957b170a1c934a2ea9c03fae7df57946

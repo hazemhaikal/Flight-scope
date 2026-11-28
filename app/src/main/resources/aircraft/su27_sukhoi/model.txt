@@ -1,0 +1,4 @@
+atlas atlas.jpg
+body body.f32
+nav -0.682 0.000 -0.216 0.682 0.000 -0.216 0.000 0.249 -1.026
+credit Su-27 model: "Sukhoi Su-27" by Rhine_Lab_Muelsyse . Source: https://sketchfab.com/3d-models/sukhoi-su-27-b5580567a2e747a1b7db47cfd8d8ecc7

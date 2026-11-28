@@ -62,6 +62,7 @@ class FlightGLSurfaceView(
     init {
         if (!isRobolectricHost) {
             setEGLContextClientVersion(2)
+            setEGLConfigChooser(8, 8, 8, 0, 16, 8) // stencil so the ground shadow paints each pixel once
             preserveEGLContextOnPause = true
             setRenderer(worldRenderer)
             renderMode = RENDERMODE_WHEN_DIRTY
@@ -91,6 +92,66 @@ class FlightGLSurfaceView(
         }
     }
 
+    /** Saves the current 3D view as a PNG in Pictures/FlightScope. [onResult] runs on the main thread. */
+    fun takeSnapshot(onResult: (location: String?, error: String?) -> Unit) {
+        if (isRobolectricHost) { onResult(null, "Capture is not available here"); return }
+        val appContext = context.applicationContext
+        worldRenderer.requestSnapshot { bmp ->
+            if (bmp == null) {
+                mainHandler.post { onResult(null, "Could not read the 3D view") }
+            } else {
+                Thread {
+                    val result = try { CaptureStorage.savePng(appContext, bmp) to null } catch (t: Throwable) { null to (t.message ?: "Save failed") }
+                    mainHandler.post { onResult(result.first, result.second) }
+                }.start()
+            }
+        }
+        requestRender()
+    }
+
+    @Volatile var isRecording: Boolean = false
+        private set
+    private var recorder: ScreenRecorder? = null
+
+    /** Flight-data lines burned into recorded video; set from the UI thread, read by the recorder thread. */
+    @Volatile var overlayLines: List<String> = emptyList()
+    private var pendingTmp: java.io.File? = null
+
+    /** Starts an MP4 recording of the 3D view (scene only, no HUD). All encoder work runs off the UI and GL threads. */
+    fun startRecording(onStarted: (error: String?) -> Unit) {
+        if (isRecording) { onStarted(null); return }
+        if (isRobolectricHost) { onStarted("Capture is not available here"); return }
+        val tmp = java.io.File(context.cacheDir, "fs_rec_${System.currentTimeMillis()}.mp4")
+        val rec = ScreenRecorder(tmp, this) { overlayLines }
+        isRecording = true   // blocks double taps while the encoder starts
+        Thread {
+            val err = try { rec.start(); null } catch (t: Throwable) { t.message ?: "Encoder not available" }
+            if (err == null) {
+                recorder = rec; pendingTmp = tmp
+            } else {
+                isRecording = false; tmp.delete()
+            }
+            mainHandler.post { onStarted(err) }
+        }.start()
+    }
+
+    /** Stops the recording and saves it to Movies/FlightScope. [onResult] runs on the main thread. */
+    fun stopRecording(onResult: (location: String?, error: String?) -> Unit) {
+        val rec = recorder; val tmp = pendingTmp
+        if (rec == null || tmp == null) { onResult(null, null); return }
+        recorder = null; pendingTmp = null; isRecording = false
+        val appContext = context.applicationContext
+        Thread {
+            val ok = try { rec.stop() } catch (_: Throwable) { false }
+            val result = if (ok) {
+                try { CaptureStorage.saveMp4(appContext, tmp) to null } catch (t: Throwable) { null to (t.message ?: "Save failed") }
+            } else { tmp.delete(); null to "Recording was empty or failed" }
+            mainHandler.post { onResult(result.first, result.second) }
+        }.start()
+    }
+
+    fun recordingSeconds(): Int = recorder?.elapsedSeconds ?: 0
+
     fun updateGroundTiles(tiles: List<GroundTileSpec>) {
         worldRenderer.updateGroundTiles(tiles)
         if (!isRobolectricHost) {
@@ -106,6 +167,7 @@ class FlightGLSurfaceView(
 
     override fun onPause() {
         if (!isRobolectricHost) {
+            if (isRecording) stopRecording { _, _ -> }
             super.onPause()
         }
     }

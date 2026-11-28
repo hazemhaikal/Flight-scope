@@ -153,8 +153,8 @@ class Acmi2xParser : AcmiParser {
                                 frameCoordValid = false
                             }
                         }
-                        tr.rollDeg?.takeIf { it.isFinite() }?.let { obj.roll = it }
-                        tr.pitchDeg?.takeIf { it.isFinite() }?.let { obj.pitch = it }
+                        tr.rollDeg?.takeIf { it.isFinite() }?.let { obj.roll = it; obj.hasRoll = true }
+                        tr.pitchDeg?.takeIf { it.isFinite() }?.let { obj.pitch = it; obj.hasPitch = true }
                         (tr.headingDeg ?: tr.yawDeg)?.takeIf { it.isFinite() }?.let {
                             obj.heading = ((it % 360.0) + 360.0) % 360.0
                             obj.hasExplicitHeading = true
@@ -177,6 +177,8 @@ class Acmi2xParser : AcmiParser {
                                     fuelPercent = obj.fuelPercent,
                                     roll = obj.roll,
                                     pitch = obj.pitch,
+                                    hasRoll = obj.hasRoll,
+                                    hasPitch = obj.hasPitch,
                                     heading = obj.heading,
                                     hasExplicitHeading = obj.hasExplicitHeading,
                                     recordedTasMps = obj.recordedTasMps,
@@ -551,6 +553,7 @@ class Acmi2xParser : AcmiParser {
     ): List<TelemetrySample> {
         val out = ArrayList<TelemetrySample>(raw.size)
         val firstNonZeroTrackDeg = findInitialTrackBearingDeg(raw)
+        var prevEstAtt: com.example.domain.analysis.AttitudeEstimator.Att? = null
         var prevRenderHeading = if (raw.first().hasExplicitHeading) {
             normalizeDeg(raw.first().heading)
         } else {
@@ -630,6 +633,15 @@ class Acmi2xParser : AcmiParser {
             val speedForTurnMs = cur.recordedTasMps ?: groundSpeedMs
             val lateralAccel = speedForTurnMs * turnRate
             val gLoad = (sqrt((9.80665 * 9.80665) + lateralAccel * lateralAccel) / 9.80665).coerceIn(0.3, 9.5)
+            val estAtt = com.example.domain.analysis.AttitudeEstimator.smooth(
+                prevEstAtt,
+                com.example.domain.analysis.AttitudeEstimator.estimate(
+                    speedMs = groundSpeedMs,
+                    turnRateRadPerSec = if (i > 0 && rawDt > 0.005) dHeadingRad / rawDt else 0.0,
+                    verticalSpeedMs = vsFpm / MPS_TO_FPM
+                )
+            )
+            prevEstAtt = estAtt
             prevRenderHeading = renderHeading
 
             out.add(
@@ -654,7 +666,11 @@ class Acmi2xParser : AcmiParser {
                     recordedMach = recordedMach,
                     recordedHeadingDeg = recordedHeadingDeg,
                     calculatedTrackDeg = calculatedTrackDeg,
-                    hasRecordedGs = hasRecordedGs
+                    hasRecordedGs = hasRecordedGs,
+                    hasRecordedRoll = cur.hasRoll,
+                    hasRecordedPitch = cur.hasPitch,
+                    estPitchDeg = estAtt.pitchDeg,
+                    estRollDeg = estAtt.rollDeg
                 )
             )
         }
@@ -778,6 +794,8 @@ class Acmi2xParser : AcmiParser {
         val fuelPercent: Double?,
         val roll: Double,
         val pitch: Double,
+        val hasRoll: Boolean = false,
+        val hasPitch: Boolean = false,
         val heading: Double,
         val hasExplicitHeading: Boolean,
         val recordedTasMps: Double? = null,
@@ -802,6 +820,8 @@ class Acmi2xParser : AcmiParser {
         var fuelPercent: Double? = null,
         var roll: Double = 0.0,
         var pitch: Double = 0.0,
+        var hasRoll: Boolean = false,
+        var hasPitch: Boolean = false,
         var heading: Double = 0.0,
         var hasExplicitHeading: Boolean = false,
         var recordedTasMps: Double? = null,

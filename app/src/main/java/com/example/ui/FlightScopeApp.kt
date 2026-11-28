@@ -35,6 +35,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -150,6 +152,18 @@ fun FlightScopeApp(
         }
     }
 
+    // Files shared from other apps (e.g. AlpineQuest GPX) or opened with FlightScope
+    val incoming = com.example.IncomingShare.pending
+    androidx.compose.runtime.LaunchedEffect(incoming) {
+        val p = com.example.IncomingShare.pending ?: return@LaunchedEffect
+        com.example.IncomingShare.pending = null
+        when (p.kind) {
+            com.example.IncomingKind.ACMI -> viewModel.importAcmiUri(p.uri) { navigateTo(ROUTE_VIEWPORT) }
+            com.example.IncomingKind.GPX -> viewModel.importGpxUri(p.uri) { navigateTo(ROUTE_VIEWPORT) }
+        }
+        navigateTo(ROUTE_VIEWPORT)
+    }
+
     // Native Android Storage Access Framework document picker for .gpx files
     val openGpxLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -160,6 +174,32 @@ fun FlightScopeApp(
             }
         }
     }
+
+    // Save-as picker for exported CSV/GPX files (Storage Access Framework, no storage permission needed)
+    var pendingExport by remember { mutableStateOf<ExportRequest?>(null) }
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri: Uri? ->
+        val req = pendingExport
+        pendingExport = null
+        if (uri != null && req != null) viewModel.exportRecording(req, uri)
+    }
+    val exportGpxLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/gpx+xml")
+    ) { uri: Uri? ->
+        val req = pendingExport
+        pendingExport = null
+        if (uri != null && req != null) viewModel.exportRecording(req, uri)
+    }
+    fun launchExport(request: ExportRequest) {
+        pendingExport = request
+        val name = viewModel.suggestedExportName(request)
+        if (request.format == ExportFormat.GPX) exportGpxLauncher.launch(name) else exportCsvLauncher.launch(name)
+    }
+
+    val chartCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri: Uri? -> if (uri != null) viewModel.exportChartCsv(uri) }
 
     fun launchAcmiPicker() {
         openDocumentLauncher.launch(arrayOf("*/*", "text/plain", "application/zip"))
@@ -180,7 +220,7 @@ fun FlightScopeApp(
             containerColor = ObsidianBg,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !ViewportFullscreenState.active) {
                     NavigationBar(
                         containerColor = AvionicsSlate,
                         tonalElevation = 0.dp
@@ -221,7 +261,7 @@ fun FlightScopeApp(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useRail) {
+                if (useRail && !ViewportFullscreenState.active) {
                     NavigationRail(
                         containerColor = AvionicsSlate,
                         modifier = Modifier.fillMaxHeight()
@@ -290,6 +330,7 @@ fun FlightScopeApp(
                             onForward10s = { viewModel.forwardBy(10.0) },
                             onSelectSpeed = viewModel::setPlaybackSpeed,
                             onToggleGpxTimestampSync = viewModel::toggleAssociationTimestampSync,
+                            onAssociateGpx = viewModel::associateGpxWithAcmi,
                             onOpenLibrary = { navigateTo(ROUTE_LIBRARY) },
                             onRequestImportAcmi = ::launchAcmiPicker,
                             onRequestImportGpx = ::launchGpxPicker,
@@ -344,6 +385,11 @@ fun FlightScopeApp(
                                 navigateTo(ROUTE_VIEWPORT)
                             },
                             onSelectAnalysisSeriesType = viewModel::selectAnalysisSeriesType,
+                            onToggleCustomChannel = viewModel::toggleCustomChartChannel,
+                            onSetMeasureA = viewModel::setMeasurePointA,
+                            onSetMeasureB = viewModel::setMeasurePointB,
+                            onExportChartCsv = { chartCsvLauncher.launch(viewModel.suggestedChartExportName()) },
+                            onSelectCustomXAxis = viewModel::selectCustomChartXAxis,
                             onZoomChart = viewModel::adjustChartZoom,
                             onPanChartWindow = viewModel::panChartWindow,
                             onResetChartZoom = viewModel::resetChartZoom,
@@ -372,7 +418,8 @@ fun FlightScopeApp(
                             onAssociateGpx = viewModel::associateGpxWithAcmi,
                             onRemoveAssociation = viewModel::removeAssociation,
                             onDismissStatus = viewModel::clearStatusMessage,
-                            onClearParsingErrors = viewModel::clearParsingErrors
+                            onClearParsingErrors = viewModel::clearParsingErrors,
+                            onRequestExport = ::launchExport
                         )
                     }
                 }

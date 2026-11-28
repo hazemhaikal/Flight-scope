@@ -1,0 +1,6 @@
+atlas atlas.jpg
+body body.f32
+rotor rotor0.f32 -0.00068 0.24696 0.24764 0.0000 1.0000 0.0000 -15.000
+rotor rotor1.f32 0.00017 0.13534 0.24793 0.0000 1.0000 0.0000 15.000
+nav -0.480 0.000 -0.196 0.480 0.000 -0.196 0.000 0.301 -0.931
+credit Ka-52 model: "Lowpoly Ka-52" by SIpriv (S1Priv) . Source: https://sketchfab.com/3d-models/lowpoly-ka-52-1b47fb709d634ea987a3bb1a30c1507b

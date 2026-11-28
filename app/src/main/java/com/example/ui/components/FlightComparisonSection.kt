@@ -234,8 +234,8 @@ private fun ComparisonMetricsTable(report: FlightComparisonReport) {
         ) {
             ComparisonMetricRow(
                 metric = "Distance",
-                valA = String.format(Locale.US, "%.2f km", a.trackDistanceKm),
-                valB = String.format(Locale.US, "%.2f km", b.trackDistanceKm)
+                valA = com.example.domain.geo.UnitDisplay.distanceKm(a.trackDistanceKm),
+                valB = com.example.domain.geo.UnitDisplay.distanceKm(b.trackDistanceKm)
             )
             ComparisonMetricRow(
                 metric = "Duration",
@@ -244,18 +244,18 @@ private fun ComparisonMetricsTable(report: FlightComparisonReport) {
             )
             ComparisonMetricRow(
                 metric = "Max Alt",
-                valA = a.maxAltitudeMeters?.let { String.format(Locale.US, "%.0f m", it) } ?: "N/A",
-                valB = b.maxAltitudeMeters?.let { String.format(Locale.US, "%.0f m", it) } ?: "N/A"
+                valA = a.maxAltitudeMeters?.let { com.example.domain.geo.UnitDisplay.altitudeM(it) } ?: "N/A",
+                valB = b.maxAltitudeMeters?.let { com.example.domain.geo.UnitDisplay.altitudeM(it) } ?: "N/A"
             )
             ComparisonMetricRow(
                 metric = "Max Speed",
-                valA = a.maxSpeedKnots?.let { String.format(Locale.US, "%.0f kt", it) } ?: "N/A",
-                valB = b.maxSpeedKnots?.let { String.format(Locale.US, "%.0f kt", it) } ?: "N/A"
+                valA = a.maxSpeedKnots?.let { com.example.domain.geo.UnitDisplay.speedKt(it) } ?: "N/A",
+                valB = b.maxSpeedKnots?.let { com.example.domain.geo.UnitDisplay.speedKt(it) } ?: "N/A"
             )
             ComparisonMetricRow(
                 metric = "Avg Gnd Spd",
-                valA = a.averageGroundSpeedKnots?.let { String.format(Locale.US, "%.1f kt", it) } ?: "N/A",
-                valB = b.averageGroundSpeedKnots?.let { String.format(Locale.US, "%.1f kt", it) } ?: "N/A"
+                valA = a.averageGroundSpeedKnots?.let { com.example.domain.geo.UnitDisplay.speedKt(it, 1) } ?: "N/A",
+                valB = b.averageGroundSpeedKnots?.let { com.example.domain.geo.UnitDisplay.speedKt(it, 1) } ?: "N/A"
             )
         }
     }

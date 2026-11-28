@@ -1,0 +1,9 @@
+Mi-24 Hind 3D model
+Author: Duane's Mind (@duanesmind), https://sketchfab.com/duanesmind
+Source: https://sketchfab.com/3d-models/mi-24-hind-004d68143e1a4df88e136dbc0a05f181
+License: Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/
+Changes made for FlightScope: converted from the FBX to raw vertex buffers (position, normal, UV),
+split into body / main rotor / tail rotor parts, rescaled and re-centred, texture downscaled from
+2048x2048 PNG to 1024x1024 JPEG, right main-gear mirrored copy baked in. No endorsement by the author is implied.
+
+Change (FlightScope): livery re-textured (planar projection of a user-provided Egyptian Mi-24V top and side reference image); geometry unchanged.

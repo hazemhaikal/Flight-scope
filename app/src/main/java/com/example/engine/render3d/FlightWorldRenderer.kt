@@ -16,9 +16,12 @@ import com.example.domain.model.GpxTrack
 import com.example.domain.model.GpxTrackKind
 import com.example.domain.model.GpxTrackPoint
 import com.example.domain.model.GpxWaypoint
+import com.example.domain.analysis.AttitudeEstimator
 import com.example.domain.model.GroundCalibrationMode
 import com.example.domain.model.PlaybackUiState
 import com.example.domain.model.TelemetryInterpolator
+import com.example.domain.model.TrailColorMode
+import com.example.domain.model.TrailColoring
 import com.example.domain.model.TelemetrySample
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -316,7 +319,34 @@ class FlightWorldRenderer(
     private var surfaceHeight: Int = 1
 
     private var litProgram = 0
+    // Textured aircraft program (CC BY Mi-24 model)
+    private var acTexProgram = 0
+    private var acTexMvpHandle = 0
+    private var acTexModelHandle = 0
+    private var acTexPosHandle = 0
+    private var acTexNormHandle = 0
+    private var acTexUvHandle = 0
+    private var acTexSamplerHandle = 0
+    private var acTexLightHandle = 0
+    private var acTexTintHandle = 0
+    private val aircraftTextureIds = HashMap<TexturedAircraftModel, Int>()
     private var lineProgram = 0
+    private var trailProgram = 0
+    private var trailMvpHandle = 0
+    private var trailPosHandle = 0
+    private var trailColorHandle = 0
+    private var trailAlphaHandle = 0
+    private var trailBuffer: FloatBuffer = ByteBuffer.allocateDirect(4096 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    private val trailRangeCache = HashMap<String, Pair<Float, Float>?>()
+    private val trailTmpColor = FloatArray(3)
+    private var cachedGpxSpeedKt: FloatArray = FloatArray(0)
+    private var cachedGpxAltM: FloatArray = FloatArray(0)
+    private var skyProgram = 0
+    private var skyPosHandle = 0
+    private var skyHorizonHandle = 0
+    private val skyQuad: java.nio.FloatBuffer = java.nio.ByteBuffer.allocateDirect(8 * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer().apply {
+        put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0)
+    }
     private var texProgram = 0
 
     // Lit shader handles (3D aircraft, procedural 3D terrain, afterburners)
@@ -376,6 +406,8 @@ class FlightWorldRenderer(
     private var cachedTrailTrackId: String = ""
     private var cachedTrailFlightId: String = ""
     private var cachedTrailCalMode: GroundCalibrationMode = GroundCalibrationMode.AUTO_AGL
+    private var cachedTrailDemVersion = -1
+    private var cachedGpxDemVersion = -1
     private var cachedTrailReliefScale: Float = -1f
     private var cachedFullTrackVertices: FloatArray = FloatArray(0)
     private var cachedSampleTimestamps: DoubleArray = DoubleArray(0)
@@ -475,7 +507,8 @@ class FlightWorldRenderer(
         glVersionString = GLES20.glGetString(GLES20.GL_VERSION) ?: "OpenGL ES 2.0"
         glRendererString = GLES20.glGetString(GLES20.GL_RENDERER) ?: "Hardware GPU"
 
-        GLES20.glClearColor(0.024f, 0.043f, 0.078f, 1.0f)
+        val sb = IntArray(1); GLES20.glGetIntegerv(GLES20.GL_STENCIL_BITS, sb, 0); stencilBits = sb[0]
+        GLES20.glClearColor(0.62f, 0.72f, 0.82f, 1.0f)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glDepthFunc(GLES20.GL_LEQUAL)
         GLES20.glEnable(GLES20.GL_BLEND)
@@ -490,7 +523,39 @@ class FlightWorldRenderer(
         litLightDirHandle = GLES20.glGetUniformLocation(litProgram, "uLightDir")
         litSpecPowerHandle = GLES20.glGetUniformLocation(litProgram, "uSpecPower")
 
+        acTexProgram = createShaderProgram(AC_TEX_VERT_SHADER, AC_TEX_FRAG_SHADER)
+        acTexMvpHandle = GLES20.glGetUniformLocation(acTexProgram, "uMVP")
+        acTexModelHandle = GLES20.glGetUniformLocation(acTexProgram, "uModel")
+        acTexPosHandle = GLES20.glGetAttribLocation(acTexProgram, "aPosition")
+        acTexNormHandle = GLES20.glGetAttribLocation(acTexProgram, "aNormal")
+        acTexUvHandle = GLES20.glGetAttribLocation(acTexProgram, "aTexCoord")
+        acTexSamplerHandle = GLES20.glGetUniformLocation(acTexProgram, "uTexture")
+        acTexLightHandle = GLES20.glGetUniformLocation(acTexProgram, "uLightDir")
+        acTexTintHandle = GLES20.glGetUniformLocation(acTexProgram, "uTint")
+        aircraftTextureIds.clear() // GL context was recreated: old texture ids are invalid
+
         lineProgram = createShaderProgram(LINE_VERT_SHADER, LINE_FRAG_SHADER)
+        trailProgram = createShaderProgram(TRAIL_VERT_SHADER, TRAIL_FRAG_SHADER)
+        trailMvpHandle = GLES20.glGetUniformLocation(trailProgram, "uMVP")
+        trailPosHandle = GLES20.glGetAttribLocation(trailProgram, "aPosition")
+        trailColorHandle = GLES20.glGetAttribLocation(trailProgram, "aColor")
+        trailAlphaHandle = GLES20.glGetUniformLocation(trailProgram, "uAlpha")
+        skyProgram = createShaderProgram(SKY_VERT_SHADER, SKY_FRAG_SHADER)
+        starProgram = createShaderProgram(STAR_VERT_SHADER, STAR_FRAG_SHADER)
+        if (starProgram != 0) {
+            starAttr = GLES20.glGetAttribLocation(starProgram, "aStar")
+            starVpHandle = GLES20.glGetUniformLocation(starProgram, "uVP")
+            starVisHandle = GLES20.glGetUniformLocation(starProgram, "uVis")
+            starTimeHandle = GLES20.glGetUniformLocation(starProgram, "uTime")
+            starSizeHandle = GLES20.glGetUniformLocation(starProgram, "uSizeScale")
+            val sd = com.example.domain.model.StarField.generate()
+            starCount = sd.size / 4
+            starBuf = java.nio.ByteBuffer.allocateDirect(sd.size * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer().apply { put(sd); position(0) }
+        }
+        trailNightHandle = GLES20.glGetUniformLocation(trailProgram, "uNight")
+        lineNightHandle = GLES20.glGetUniformLocation(lineProgram, "uNight")
+        skyPosHandle = GLES20.glGetAttribLocation(skyProgram, "aPos")
+        skyHorizonHandle = GLES20.glGetUniformLocation(skyProgram, "uHorizon")
         lineMvpHandle = GLES20.glGetUniformLocation(lineProgram, "uMVP")
         linePosHandle = GLES20.glGetAttribLocation(lineProgram, "aPosition")
         lineColorHandle = GLES20.glGetUniformLocation(lineProgram, "uColor")
@@ -504,6 +569,9 @@ class FlightWorldRenderer(
         texSamplerHandle = GLES20.glGetUniformLocation(texProgram, "uTexture")
         texAlphaHandle = GLES20.glGetUniformLocation(texProgram, "uAlpha")
         texLightDirHandle = GLES20.glGetUniformLocation(texProgram, "uLightDir")
+        litDayHandle = GLES20.glGetUniformLocation(litProgram, "uDay")
+        acTexDayHandle = GLES20.glGetUniformLocation(acTexProgram, "uDay")
+        texDayHandle = GLES20.glGetUniformLocation(texProgram, "uDay")
         texReliefActiveHandle = GLES20.glGetUniformLocation(texProgram, "uReliefActive")
 
         uploadedGroundTiles.clear()
@@ -518,20 +586,58 @@ class FlightWorldRenderer(
         GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight)
         val aspect = surfaceWidth.toFloat() / surfaceHeight.toFloat()
         // 950 km far plane so z=7/9/11 regional tiles fill the entire horizon even from FL400+
-        Matrix.perspectiveM(projMatrix, 0, 48f, aspect, 0.05f, 950.0f)
+        Matrix.perspectiveM(projMatrix, 0, 48f, aspect, 0.004f, 950.0f)
+    }
+
+    // ---- Viewport capture (snapshot PNG and MP4 recording), all on the GL thread ----
+    @Volatile private var snapshotCallback: ((Bitmap?) -> Unit)? = null
+    fun requestSnapshot(callback: (Bitmap?) -> Unit) { snapshotCallback = callback }
+
+    private fun readSnapshot(): Bitmap? {
+        val w = surfaceWidth; val h = surfaceHeight
+        val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+        GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        if (GLES20.glGetError() != GLES20.GL_NO_ERROR) return null
+        val px = IntArray(w * h)
+        buf.rewind()
+        val row = IntArray(w)
+        val ib = buf.asIntBuffer()
+        // RGBA bytes -> ARGB ints, flipping vertically
+        for (y in 0 until h) {
+            ib.position(y * w); ib.get(row)
+            val dst = (h - 1 - y) * w
+            for (x in 0 until w) {
+                val v = Integer.reverseBytes(row[x]) // 0xRRGGBBAA after reversing little-endian read
+                px[dst + x] = (0xFF shl 24) or (v ushr 8)
+            }
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        drawSceneFrame()
+        val snap = snapshotCallback
+        if (snap != null) {
+            snapshotCallback = null
+            snap(try { readSnapshot() } catch (_: Throwable) { null })
+        }
+    }
+
+    private var drawingForEncoder = false
+
+    private fun drawSceneFrame() {
         val frameStartNs = System.nanoTime()
-        if (lastFrameNanoTime != 0L) {
+        if (!drawingForEncoder && lastFrameNanoTime != 0L) {
             val dtMs = ((frameStartNs - lastFrameNanoTime) / 1_000_000f).coerceIn(1f, 500f)
             lastFrameDurationMs = dtMs
             val instFps = 1000f / dtMs
             smoothedFps = smoothedFps * 0.85f + instFps * 0.15f
         }
-        lastFrameNanoTime = frameStartNs
-        totalFramesRendered++
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        if (!drawingForEncoder) {
+            lastFrameNanoTime = frameStartNs
+            totalFramesRendered++
+        }
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
 
         val recording = activeRecording
         val rawGpx = activeGpxRecording
@@ -694,6 +800,8 @@ class FlightWorldRenderer(
 
         // 3. Draw ACMI aircraft trajectories, wingtip vortices, 3D ground shadows, and 3D aircraft meshes
         if (recording != null) {
+            var selWorldPos: Vec3? = null
+            var cmpWorldPos: Vec3? = null
             for (track in recording.tracks) {
                 val isSelected = track.id == (selectedPair?.first?.id ?: playback.selectedAircraftId)
                 val activePair = currentStates[track.id]
@@ -747,15 +855,29 @@ class FlightWorldRenderer(
                         terrainCeilingKm = terrainCeilingKm
                     )
 
+                    if (isSelected) {
+                        selWorldPos = currentWorldPos
+                        val hd = (currentSample.recordedHeadingDeg ?: currentSample.calculatedTrackDeg ?: currentSample.headingDeg).toFloat()
+                        val pt = -(if (currentSample.hasRecordedPitch) currentSample.pitchDeg else currentSample.estPitchDeg).toFloat()
+                        val rl = (if (currentSample.hasRecordedRoll) currentSample.rollDeg else currentSample.estRollDeg).toFloat()
+                        drawRadarOverlay(currentWorldPos, 180f - hd, pt, rl, playback, hudLabels)
+                    } else if (track.id == playback.compareAircraftId) {
+                        cmpWorldPos = currentWorldPos
+                    }
+
                     if (playback.showHudLabels) {
                         projectToScreen(currentWorldPos, vpMatrix)?.let { screenOffset ->
-                            val spdKt = (currentSample.recordedTasKnots ?: currentSample.groundSpeedKnots).roundToInt()
-                            val spdSuffix = if (currentSample.recordedTasKnots != null) "KT TAS" else "KT GS"
+                            val spdKt = com.example.domain.geo.UnitDisplay.speedValue(currentSample.recordedTasKnots ?: currentSample.groundSpeedKnots).roundToInt()
+                            val spdSuffix = (if (com.example.domain.geo.UnitDisplay.metric) "KMH " else "KT ") + (if (currentSample.recordedTasKnots != null) "TAS" else "GS")
                             hudLabels.add(
                                 ProjectedHudLabel(
                                     id = track.id,
                                     title = track.callsign,
-                                    subtitle = "FL${currentSample.flightLevel}  $spdKt $spdSuffix",
+                                    subtitle = "FL${currentSample.flightLevel}  $spdKt $spdSuffix" + run {
+                                        val agl = currentSample.radarAltMeters
+                                            ?: com.example.domain.geo.TerrainElevation.aglMeters(currentSample.latitude, currentSample.longitude, currentSample.altitudeMeters)
+                                        agl?.let { "  AGL " + com.example.domain.geo.UnitDisplay.altitudeM(it) } ?: ""
+                                    },
                                     screenPos = screenOffset,
                                     color = track.colorRole.color,
                                     isSelected = isSelected
@@ -764,6 +886,20 @@ class FlightWorldRenderer(
                         }
                     }
                 }
+            }
+        }
+
+        // 3b. Comparison line between the selected aircraft and the chosen target
+        if (recording != null && playback.compareAircraftId.isNotEmpty()) {
+            val refTrack = recording.tracks.firstOrNull { it.id == (selectedPair?.first?.id ?: playback.selectedAircraftId) }
+            val tgtTrack = recording.tracks.firstOrNull { it.id == playback.compareAircraftId }
+            val sA = refTrack?.let { TelemetryInterpolator.sampleAt(it, playback.currentTimeSeconds) }
+            val sB = tgtTrack?.let { TelemetryInterpolator.sampleAt(it, playback.currentTimeSeconds) }
+            if (sA != null && sB != null && refTrack != tgtTrack) {
+                val pa = acmiSampleToWorldEnu(sA, refLat, refLon, minRecordedAltMeters, playback, terrainCeilingKm)
+                val pb = acmiSampleToWorldEnu(sB, refLat, refLon, minRecordedAltMeters, playback, terrainCeilingKm)
+                val slant = com.example.domain.analysis.PairGeometry.at(refTrack, tgtTrack, playback.currentTimeSeconds)?.slantKm
+                drawCompareLine(pa, pb, slant, playback, hudLabels)
             }
         }
 
@@ -782,6 +918,16 @@ class FlightWorldRenderer(
                 terrainCeilingKm = terrainCeilingKm,
                 hudLabels = hudLabels
             )
+            if (recording == null && gpxActiveWorldPos != null && gpxPointNow != null) {
+                val att = AttitudeEstimator.forGpx(gpxTrackNow.points, findNearestGpxPointIndex(gpxTrackNow.points, gpxPointNow.relativeSeconds))
+                drawRadarOverlay(
+                    gpxActiveWorldPos,
+                    180f - (gpxPointNow.calculatedTrackDeg ?: 0.0).toFloat(),
+                    -att.pitchDeg.toFloat(),
+                    att.rollDeg.toFloat(),
+                    playback, hudLabels
+                )
+            }
             drawGpxWaypoints3D(
                 waypoints = gpx.waypoints,
                 refLat = refLat,
@@ -866,6 +1012,7 @@ class FlightWorldRenderer(
                     ?: sample.radarAltMeters?.let { rAlt ->
                         (sample.altitudeMeters - rAlt).coerceAtLeast(0.0)
                     }
+                    ?: com.example.domain.geo.TerrainElevation.sample(sample.latitude, sample.longitude)?.coerceAtLeast(-400.0)
                     ?: if (minRecordedAltMeters.isFinite() && minRecordedAltMeters < 3500.0) {
                         minRecordedAltMeters.coerceAtLeast(0.0)
                     } else {
@@ -953,7 +1100,16 @@ class FlightWorldRenderer(
                     Vec3(horiz.x, groundY + 0.015f, horiz.z)
                 } else {
                     val customDatum = playback.customGroundDatumMeters
-                    if (customDatum != null) {
+                    val realAgl = if (customDatum == null) com.example.domain.geo.TerrainElevation.aglMeters(point.latitude, point.longitude, ele) else null
+                    val fieldDatum = if (realAgl != null) null else if (customDatum == null) com.example.domain.analysis.GpxGroundDatum.forTrack(points) else null
+                    if (realAgl != null) {
+                        // Real terrain elevation known: height above ground = altitude MSL minus the ground there.
+                        Vec3(horiz.x, groundY + 0.015f + (realAgl / 1000.0).toFloat(), horiz.z)
+                    } else if (fieldDatum != null) {
+                        // Aircraft-like track: ground = median elevation of its slow start/end phases (estimate).
+                        val aglKm = (com.example.domain.analysis.GpxGroundDatum.heightAboveGroundM(ele, fieldDatum) / 1000.0).toFloat()
+                        Vec3(horiz.x, groundY + 0.015f + aglKm, horiz.z)
+                    } else if (customDatum != null) {
                         val aglKm = ((ele - customDatum).coerceAtLeast(0.0) / 1000.0).toFloat()
                         Vec3(horiz.x, groundY + max(0.015f, aglKm + 0.015f), horiz.z)
                     } else {
@@ -994,8 +1150,8 @@ class FlightWorldRenderer(
         anchorPitchDeg: Float,
         playback: PlaybackUiState
     ): Float {
-        val zoom = playback.cameraZoom.coerceIn(0.25f, 28.0f)
-        val baseDist = (14.0f / zoom).coerceIn(0.35f, 65.0f)
+        val zoom = playback.cameraZoom.coerceIn(0.25f, 600.0f)
+        val baseDist = (14.0f / zoom).coerceIn(0.02f, 65.0f)
 
         val focusCenter = when (playback.cameraPreset) {
             CameraPreset.ORBIT, CameraPreset.TOP, CameraPreset.SIDE, CameraPreset.FREE -> Vec3(
@@ -1019,15 +1175,15 @@ class FlightWorldRenderer(
             CameraPreset.CHASE -> {
                 val hdgRad = Math.toRadians(anchorHeadingDeg.toDouble())
                 val pitchRad = Math.toRadians((anchorPitchDeg * 0.35f + 12f).toDouble())
-                val chaseDist = (baseDist * 0.45f).coerceIn(0.8f, 6.0f)
+                val chaseDist = (baseDist * 0.45f).coerceIn(0.02f, 6.0f)
 
                 val forwardX = sin(hdgRad).toFloat()
                 val forwardZ = -cos(hdgRad).toFloat()
-                val upOffset = sin(pitchRad).toFloat() * chaseDist + 0.35f
+                val upOffset = sin(pitchRad).toFloat() * chaseDist + minOf(0.35f, chaseDist * 0.2f)
 
                 eye = Vec3(
                     x = focusCenter.x - forwardX * chaseDist,
-                    y = max(0.15f, focusCenter.y + upOffset),
+                    y = max(0.004f, focusCenter.y + upOffset),
                     z = focusCenter.z - forwardZ * chaseDist
                 )
             }
@@ -1045,7 +1201,7 @@ class FlightWorldRenderer(
             CameraPreset.SIDE -> {
                 eye = Vec3(
                     x = focusCenter.x + baseDist * 1.15f,
-                    y = max(0.3f, focusCenter.y + 0.4f),
+                    y = max(0.004f, focusCenter.y + minOf(0.4f, baseDist * 0.12f)),
                     z = focusCenter.z
                 )
             }
@@ -1056,7 +1212,7 @@ class FlightWorldRenderer(
                 val vert = (sin(pitchRad) * baseDist).toFloat()
                 eye = Vec3(
                     x = focusCenter.x + sin(yawRad).toFloat() * horiz,
-                    y = max(0.12f, focusCenter.y + vert),
+                    y = max(0.004f, focusCenter.y + vert),
                     z = focusCenter.z + cos(yawRad).toFloat() * horiz
                 )
             }
@@ -1069,8 +1225,222 @@ class FlightWorldRenderer(
             upX, upY, upZ
         )
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
+        updateLighting()
+        drawSky(eye, focusCenter)
+        drawStars()
         return baseDist
     }
+
+    private var starProgram = 0
+    private var starAttr = 0
+    private var starVpHandle = 0
+    private var starVisHandle = 0
+    private var starTimeHandle = 0
+    private var starSizeHandle = 0
+    private var starCount = 0
+    private var starBuf: java.nio.FloatBuffer? = null
+    private var trailNightHandle = 0
+    private var lineNightHandle = 0
+    private var starVis = 0f
+    private var aircraftTint = floatArrayOf(1f, 1f, 1f)
+    private val starVp = FloatArray(16)
+    private val starView = FloatArray(16)
+
+    /** Stars only: rotation-only view so the field sits at infinity. Drawn right after the sky gradient. */
+    private fun drawStars() {
+        val buf = starBuf ?: return
+        if (starProgram == 0 || starVis <= 0.003f) return
+        System.arraycopy(viewMatrix, 0, starView, 0, 16)
+        starView[12] = 0f; starView[13] = 0f; starView[14] = 0f
+        Matrix.multiplyMM(starVp, 0, projMatrix, 0, starView, 0)
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+        GLES20.glUseProgram(starProgram)
+        GLES20.glUniformMatrix4fv(starVpHandle, 1, false, starVp, 0)
+        GLES20.glUniform1f(starVisHandle, starVis)
+        GLES20.glUniform1f(starTimeHandle, ((System.nanoTime() / 1_000_000L) % 100000L) / 1000f)
+        GLES20.glUniform1f(starSizeHandle, (min(surfaceWidth, surfaceHeight) / 720f).coerceIn(0.8f, 2.2f))
+        buf.position(0)
+        GLES20.glEnableVertexAttribArray(starAttr)
+        GLES20.glVertexAttribPointer(starAttr, 4, GLES20.GL_FLOAT, false, 16, buf)
+        GLES20.glDrawArrays(GLES20.GL_POINTS, 0, starCount)
+        GLES20.glDisableVertexAttribArray(starAttr)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+    }
+
+    private fun setAircraftDay(handle: Int) { GLES20.glUniform3f(handle, aircraftTint[0], aircraftTint[1], aircraftTint[2]) }
+    private fun setTerrainDay(handle: Int) { val t = light.tint; GLES20.glUniform3f(handle, t[0], t[1], t[2]) }
+
+    // ---- Time-of-day lighting (sun/sky from the recording time and place) ----
+    private var litDayHandle = 0
+    private var acTexDayHandle = 0
+    private var texDayHandle = 0
+    private var shSunX = AircraftPose.SUN_X
+    private var shSunY = AircraftPose.SUN_Y
+    private var shSunZ = AircraftPose.SUN_Z
+    private var shadowK = 1f
+    private var shadeDirX = 0f
+    private var shadeDirY = 0f
+    private var shadeDirZ = 0f
+    private var shadeAuto = false
+    private var light: com.example.domain.model.SceneLight = com.example.domain.model.SceneLighting.FIXED_DAY
+
+    /** Pick the frame's light: sun/sky from the playback state, or the original fixed daylight. Call once per frame before drawing. */
+    private fun updateLighting() {
+        val pb = playbackState
+        if (pb.lightAuto) {
+            val l = com.example.domain.model.SceneLighting.at(pb.sunElevationDeg.toDouble(), pb.sunAzimuthDeg.toDouble())
+            light = l
+            val sd = l.direction(10f)
+            shSunX = sd[0]; shSunY = sd[1]; shSunZ = sd[2]
+            shadowK = l.shadowStrength
+            val ld = l.direction(14f)
+            shadeDirX = ld[0]; shadeDirY = ld[1]; shadeDirZ = ld[2]
+            shadeAuto = true
+        } else {
+            light = com.example.domain.model.SceneLighting.FIXED_DAY
+            shSunX = AircraftPose.SUN_X; shSunY = AircraftPose.SUN_Y; shSunZ = AircraftPose.SUN_Z
+            shadowK = 1f
+            shadeAuto = false
+        }
+        val t = light.tint
+        if (litProgram != 0) { GLES20.glUseProgram(litProgram); GLES20.glUniform3f(litDayHandle, t[0], t[1], t[2]) }
+        if (acTexProgram != 0) { GLES20.glUseProgram(acTexProgram); GLES20.glUniform3f(acTexDayHandle, t[0], t[1], t[2]) }
+        if (texProgram != 0) { GLES20.glUseProgram(texProgram); GLES20.glUniform3f(texDayHandle, t[0], t[1], t[2]) }
+        // Aircraft stay readable at night: their tint is pulled most of the way back to full brightness
+        aircraftTint = com.example.domain.model.SceneLighting.aircraftTint(t)
+        starVis = if (shadeAuto) com.example.domain.model.StarField.visibility(light.sunElevationDeg.toDouble()) else 0f
+        val nightK = 1f - ((light.sunElevationDeg + 8f) / 14f).coerceIn(0f, 1f)
+        val nk = if (shadeAuto) nightK else 0f
+        if (trailProgram != 0) { GLES20.glUseProgram(trailProgram); GLES20.glUniform1f(trailNightHandle, nk) }
+        if (lineProgram != 0) { GLES20.glUseProgram(lineProgram); GLES20.glUniform1f(lineNightHandle, nk) }
+        val b = light.below
+        GLES20.glClearColor(b[0], b[1], b[2], 1f)
+    }
+
+    /** Red on the port (left) light, green on the starboard (right) light, decided from the light's side of the nose axis. */
+    private fun setNavColor(localX: Float) {
+        if (AircraftPose.isStarboardLocalX(localX)) GLES20.glUniform4f(lineColorHandle, 0.12f, 1.0f, 0.42f, 0.96f)
+        else GLES20.glUniform4f(lineColorHandle, 1.0f, 0.18f, 0.22f, 0.96f)
+    }
+
+    private fun setLight(handle: Int, x: Float, y: Float, z: Float) {
+        if (shadeAuto) GLES20.glUniform3f(handle, shadeDirX, shadeDirY, shadeDirZ) else GLES20.glUniform3f(handle, x, y, z)
+    }
+
+    /**
+     * Full-screen sky gradient (pale horizon haze to deeper blue at the zenith), placed so its horizon follows the camera pitch.
+     * Drawn first with depth test off so terrain, tiles and aircraft draw over it. Stylised sky colours, not a physical sky model.
+     */
+    private fun drawSky(eye: Vec3, focus: Vec3) {
+        if (skyProgram == 0) return
+        // Horizon: project a far point on the horizontal plane through the eye along the camera heading.
+        var fx = focus.x - eye.x; var fz = focus.z - eye.z
+        val fl = kotlin.math.sqrt(fx * fx + fz * fz)
+        var horizon: Float
+        if (fl < 1e-5f) {
+            horizon = if (focus.y < eye.y) 3f else -3f
+        } else {
+            fx /= fl; fz /= fl
+            val far = 100000f
+            val p = floatArrayOf(eye.x + fx * far, eye.y, eye.z + fz * far, 1f)
+            val out = FloatArray(4)
+            Matrix.multiplyMV(out, 0, vpMatrix, 0, p, 0)
+            horizon = if (out[3] > 1e-4f) (out[1] / out[3]) else if (focus.y < eye.y) 3f else -3f
+        }
+        horizon = horizon.coerceIn(-3f, 3f)
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glUseProgram(skyProgram)
+        GLES20.glUniform1f(skyHorizonHandle, horizon)
+        GLES20.glUniform3fv(GLES20.glGetUniformLocation(skyProgram, "uHazeC"), 1, light.haze, 0)
+        GLES20.glUniform3fv(GLES20.glGetUniformLocation(skyProgram, "uMidC"), 1, light.mid, 0)
+        GLES20.glUniform3fv(GLES20.glGetUniformLocation(skyProgram, "uZenC"), 1, light.zenith, 0)
+        GLES20.glUniform3fv(GLES20.glGetUniformLocation(skyProgram, "uBelowC"), 1, light.below, 0)
+        skyQuad.position(0)
+        GLES20.glEnableVertexAttribArray(skyPosHandle)
+        GLES20.glVertexAttribPointer(skyPosHandle, 2, GLES20.GL_FLOAT, false, 8, skyQuad)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(skyPosHandle)
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glEnable(GLES20.GL_BLEND)
+    }
+
+    private var stencilBits = 0
+    private val shadowSilhouettes = java.util.WeakHashMap<TexturedAircraftModel, java.nio.FloatBuffer>()
+    private val shadowProj = FloatArray(16)
+    private val shadowModel = FloatArray(16)
+    private val shadowMvp = FloatArray(16)
+
+    /**
+     * Flat ground shadow of the real aircraft geometry (same model, attitude and scale as the aircraft),
+     * projected along the sun direction onto the ground plane. Drawn as one flat tint: with a stencil buffer
+     * overlapping triangles are painted once, so there is no darker 3D-looking patch. [model] is the
+     * aircraft model matrix; [planeY] is the ground plane height in world km.
+     */
+    private fun drawGroundShadow(shape: com.example.domain.model.AircraftShape, model: FloatArray, planeY: Float, alpha: Float, aglKm: Float, nx: Float = 0f, ny: Float = 1f, nz: Float = 0f, px: Float = 0f, pz: Float = 0f) {
+        if (lineProgram == 0) return
+        val tex = TexturedAircraftModel.forShape(shape)
+        val buf: java.nio.FloatBuffer
+        val count: Int
+        val strideBytes: Int
+        if (tex != null) {
+            buf = synchronized(shadowSilhouettes) {
+                shadowSilhouettes.getOrPut(tex) {
+                    val f = tex.silhouetteFloats()
+                    val bb = java.nio.ByteBuffer.allocateDirect(f.size * 4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer()
+                    bb.put(f); bb.position(0); bb
+                }
+            }
+            count = buf.capacity() / 6
+            strideBytes = 24
+        } else {
+            val mesh = AircraftMesh.getMesh(shape)
+            buf = mesh.bodyFloatBuffer
+            count = mesh.bodyVertexCount
+            strideBytes = AircraftMesh.STRIDE_BYTES
+        }
+        AircraftPose.shadowProjectionOnPlane(shadowProj, shSunX, shSunY, shSunZ, nx, ny, nz, px, planeY, pz)
+        val baseX = shadowProj[12]; val baseZ = shadowProj[14]
+        // Soft edge: a few copies spread on a small ring, each painted once; the penumbra widens with height.
+        val taps = shadowTapCount(stencilBits > 0)
+        val radius = AircraftPose.penumbraKm(aglKm)
+        val perTap = AircraftPose.tapAlpha(alpha, taps)
+
+        GLES20.glUseProgram(lineProgram)
+        GLES20.glUniform4f(lineColorHandle, 0.03f, 0.04f, 0.05f, perTap)
+        buf.position(0)
+        GLES20.glEnableVertexAttribArray(linePosHandle)
+        GLES20.glVertexAttribPointer(linePosHandle, 3, GLES20.GL_FLOAT, false, strideBytes, buf)
+        GLES20.glDepthMask(false)
+        GLES20.glEnable(GLES20.GL_POLYGON_OFFSET_FILL)
+        GLES20.glPolygonOffset(-40f, -80f)
+        if (stencilBits > 0) {
+            GLES20.glEnable(GLES20.GL_STENCIL_TEST)
+            GLES20.glStencilFunc(GLES20.GL_NOTEQUAL, 1, 0xFF)
+            GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_REPLACE)
+            GLES20.glStencilMask(0xFF)
+        }
+        for (i in 0 until taps) {
+            val ang = i * 2.0 * Math.PI / (taps - 1).coerceAtLeast(1)
+            val r = if (i == 0) 0f else radius
+            shadowProj[12] = baseX + (kotlin.math.cos(ang) * r).toFloat()
+            shadowProj[14] = baseZ + (kotlin.math.sin(ang) * r).toFloat()
+            Matrix.multiplyMM(shadowModel, 0, shadowProj, 0, model, 0)
+            Matrix.multiplyMM(shadowMvp, 0, vpMatrix, 0, shadowModel, 0)
+            GLES20.glUniformMatrix4fv(lineMvpHandle, 1, false, shadowMvp, 0)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, count)
+            if (stencilBits > 0) GLES20.glClear(GLES20.GL_STENCIL_BUFFER_BIT)
+        }
+        if (stencilBits > 0) GLES20.glDisable(GLES20.GL_STENCIL_TEST)
+        GLES20.glDisable(GLES20.GL_POLYGON_OFFSET_FILL)
+        GLES20.glDepthMask(true)
+        GLES20.glDisableVertexAttribArray(linePosHandle)
+    }
+
+    private fun shadowTapCount(@Suppress("UNUSED_PARAMETER") hasStencil: Boolean) = 1 // one crisp pass: copies showed up as ghost streaks on device
 
     private fun buildStaticGroundGeometry() {
         val halfExtent = 120f
@@ -1277,7 +1647,7 @@ class FlightWorldRenderer(
         GLES20.glUseProgram(texProgram)
         GLES20.glUniformMatrix4fv(texMvpHandle, 1, false, vp, 0)
         GLES20.glUniform1f(texAlphaHandle, 0.96f)
-        GLES20.glUniform3f(texLightDirHandle, 0.42f, 0.78f, 0.46f)
+        setLight(texLightDirHandle, 0.42f, 0.78f, 0.46f)
         GLES20.glUniform1f(texReliefActiveHandle, if (reliefScale > 0.01f) 1.0f else 0.0f)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glUniform1i(texSamplerHandle, 0)
@@ -1341,7 +1711,7 @@ class FlightWorldRenderer(
                 GLES20.glUseProgram(litProgram)
                 GLES20.glUniformMatrix4fv(litMvpHandle, 1, false, vp, 0)
                 GLES20.glUniformMatrix4fv(litModelHandle, 1, false, modelMatrix, 0)
-                GLES20.glUniform3f(litLightDirHandle, 0.42f, 0.80f, 0.42f)
+                setLight(litLightDirHandle, 0.42f, 0.80f, 0.42f); setTerrainDay(litDayHandle)
                 GLES20.glUniform1f(litSpecPowerHandle, 6.0f)
                 GLES20.glUniform4f(litColorHandle, 0.055f, 0.125f, 0.195f, 0.88f)
 
@@ -1395,6 +1765,191 @@ class FlightWorldRenderer(
         GLES20.glDisableVertexAttribArray(linePosHandle)
     }
 
+    /** Draws [count] interleaved (x,y,z,r,g,b) vertices from [trailBuffer] as a per-vertex colored line strip. */
+    private fun drawColoredTrailStrip(count: Int, width: Float, alpha: Float, primitive: Int = GLES20.GL_LINE_STRIP) {
+        if (count < 2 || trailProgram == 0) return
+        trailBuffer.position(0)
+        GLES20.glUseProgram(trailProgram)
+        GLES20.glUniformMatrix4fv(trailMvpHandle, 1, false, vpMatrix, 0)
+        GLES20.glUniform1f(trailAlphaHandle, alpha)
+        GLES20.glLineWidth(width)
+        GLES20.glEnableVertexAttribArray(trailPosHandle)
+        GLES20.glEnableVertexAttribArray(trailColorHandle)
+        trailBuffer.position(0)
+        GLES20.glVertexAttribPointer(trailPosHandle, 3, GLES20.GL_FLOAT, false, 24, trailBuffer)
+        trailBuffer.position(3)
+        GLES20.glVertexAttribPointer(trailColorHandle, 3, GLES20.GL_FLOAT, false, 24, trailBuffer)
+        GLES20.glDrawArrays(primitive, 0, count)
+        GLES20.glDisableVertexAttribArray(trailPosHandle)
+        GLES20.glDisableVertexAttribArray(trailColorHandle)
+        trailBuffer.position(0)
+        GLES20.glUseProgram(lineProgram)
+        GLES20.glUniformMatrix4fv(lineMvpHandle, 1, false, vpMatrix, 0)
+        GLES20.glEnableVertexAttribArray(linePosHandle)
+    }
+
+    private fun putRaw(x: Float, y: Float, z: Float, r: Float, g: Float, b: Float) {
+        trailBuffer.put(x); trailBuffer.put(y); trailBuffer.put(z)
+        trailBuffer.put(r); trailBuffer.put(g); trailBuffer.put(b)
+    }
+
+    private val radarRot = FloatArray(16)
+    private val radarVecIn = FloatArray(4)
+    private val radarVecOut = FloatArray(4)
+
+    /** World-space point at [range] km along the aircraft-local direction (azimuth to starboard, elevation up). */
+    private fun coneDir(pos: Vec3, azDeg: Float, elDeg: Float, range: Float, out: FloatArray) {
+        val az = Math.toRadians(azDeg.toDouble()); val el = Math.toRadians(elDeg.toDouble())
+        radarVecIn[0] = (-sin(az) * cos(el)).toFloat() // local -X is starboard (+Z nose, +Y up)
+        radarVecIn[1] = sin(el).toFloat()
+        radarVecIn[2] = (cos(az) * cos(el)).toFloat() // local +Z is the nose
+        radarVecIn[3] = 0f
+        Matrix.multiplyMV(radarVecOut, 0, radarRot, 0, radarVecIn, 0)
+        out[0] = pos.x + radarVecOut[0] * range
+        out[1] = pos.y + radarVecOut[1] * range
+        out[2] = pos.z + radarVecOut[2] * range
+    }
+
+    /** Range rings (horizontal, at the aircraft's altitude, north-up) and/or a forward radar cone for the selected aircraft. */
+    private fun drawRadarOverlay(
+        pos: Vec3, yawDeg: Float, pitchDeg: Float, rollDeg: Float,
+        playback: PlaybackUiState, hudLabels: MutableList<ProjectedHudLabel>
+    ) {
+        val mode = playback.radarMode
+        if (mode == com.example.domain.model.RadarMode.OFF || trailProgram == 0) return
+        val range = playback.radarRangeKm
+        if (range <= 0f) return
+        if (mode.rings) {
+            val segs = 96
+            for (ring in 1..4) {
+                val rr = range * ring / 4f
+                ensureTrailCapacity((segs + 1) * 6)
+                trailBuffer.clear()
+                for (k in 0..segs) {
+                    val a = (2.0 * Math.PI * k / segs)
+                    putRaw(pos.x + (sin(a) * rr).toFloat(), pos.y, pos.z - (cos(a) * rr).toFloat(), 0.25f, 0.95f, 0.85f)
+                }
+                drawColoredTrailStrip(segs + 1, if (ring == 4) 2.2f else 1.4f, if (ring == 4) 0.75f else 0.5f)
+                if (playback.showHudLabels) {
+                    projectToScreen(Vec3(pos.x, pos.y, pos.z - rr), vpMatrix)?.let { sp ->
+                        hudLabels.add(
+                            ProjectedHudLabel(
+                                id = "radar-ring-$ring",
+                                title = com.example.domain.geo.UnitDisplay.distanceKm(rr.toDouble(), 0),
+                                subtitle = "",
+                                screenPos = sp,
+                                color = Color(0.25f, 0.95f, 0.85f),
+                                isSelected = false
+                            )
+                        )
+                    }
+                }
+            }
+            // 12 spokes every 30 degrees from the inner ring to the outer ring
+            ensureTrailCapacity(24 * 6)
+            trailBuffer.clear()
+            for (k in 0 until 12) {
+                val a = Math.toRadians(k * 30.0)
+                val sx = sin(a).toFloat(); val cz = -cos(a).toFloat()
+                putRaw(pos.x + sx * range * 0.25f, pos.y, pos.z + cz * range * 0.25f, 0.25f, 0.95f, 0.85f)
+                putRaw(pos.x + sx * range, pos.y, pos.z + cz * range, 0.25f, 0.95f, 0.85f)
+            }
+            drawColoredTrailStrip(24, 1.0f, 0.35f, GLES20.GL_LINES)
+        }
+        if (mode.cone) {
+            AircraftPose.rotation(radarRot, yawDeg, pitchDeg, rollDeg)
+            val az = com.example.domain.model.RadarCone.AZIMUTH_HALF_DEG
+            val el = com.example.domain.model.RadarCone.ELEVATION_HALF_DEG
+            val n = 20
+            val loopCount = 4 * n
+            val pts = FloatArray(loopCount * 3)
+            val tmp = FloatArray(3)
+            fun put(idx: Int, a: Float, e: Float) {
+                coneDir(pos, a, e, range, tmp)
+                pts[idx * 3] = tmp[0]; pts[idx * 3 + 1] = tmp[1]; pts[idx * 3 + 2] = tmp[2]
+            }
+            for (k in 0 until n) {
+                val f = k / n.toFloat()
+                put(k, -az + 2 * az * f, -el)                 // bottom edge, left to right
+                put(n + k, az, -el + 2 * el * f)              // right edge, bottom to top
+                put(2 * n + k, az - 2 * az * f, el)           // top edge, right to left
+                put(3 * n + k, -az, el - 2 * el * f)          // left edge, top to bottom
+            }
+            val cr = 0.2f; val cg = 1.0f; val cb = 0.4f
+            // translucent side surface and far cap
+            ensureTrailCapacity(loopCount * 6 * 6)
+            trailBuffer.clear()
+            for (k in 0 until loopCount) {
+                val k2 = (k + 1) % loopCount
+                putRaw(pos.x, pos.y, pos.z, cr, cg, cb)
+                putRaw(pts[k * 3], pts[k * 3 + 1], pts[k * 3 + 2], cr, cg, cb)
+                putRaw(pts[k2 * 3], pts[k2 * 3 + 1], pts[k2 * 3 + 2], cr, cg, cb)
+            }
+            val capCenter = FloatArray(3)
+            coneDir(pos, 0f, 0f, range, capCenter)
+            for (k in 0 until loopCount) {
+                val k2 = (k + 1) % loopCount
+                putRaw(capCenter[0], capCenter[1], capCenter[2], cr, cg, cb)
+                putRaw(pts[k * 3], pts[k * 3 + 1], pts[k * 3 + 2], cr, cg, cb)
+                putRaw(pts[k2 * 3], pts[k2 * 3 + 1], pts[k2 * 3 + 2], cr, cg, cb)
+            }
+            GLES20.glDepthMask(false)
+            drawColoredTrailStrip(loopCount * 6, 1f, 0.10f, GLES20.GL_TRIANGLES)
+            GLES20.glDepthMask(true)
+            // outline: far boundary and the four edges back to the aircraft
+            ensureTrailCapacity((loopCount + 1) * 6)
+            trailBuffer.clear()
+            for (k in 0..loopCount) {
+                val i = k % loopCount
+                putRaw(pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2], cr, cg, cb)
+            }
+            drawColoredTrailStrip(loopCount + 1, 2.0f, 0.85f)
+            ensureTrailCapacity(8 * 6)
+            trailBuffer.clear()
+            for (c in intArrayOf(0, n, 2 * n, 3 * n)) {
+                putRaw(pos.x, pos.y, pos.z, cr, cg, cb)
+                putRaw(pts[c * 3], pts[c * 3 + 1], pts[c * 3 + 2], cr, cg, cb)
+            }
+            drawColoredTrailStrip(8, 1.6f, 0.8f, GLES20.GL_LINES)
+        }
+    }
+
+    /** Line between the reference (selected) aircraft and the comparison target, with a distance label at its middle. */
+    private fun drawCompareLine(a: Vec3, b: Vec3, slantKm: Double?, playback: PlaybackUiState, hudLabels: MutableList<ProjectedHudLabel>) {
+        if (trailProgram == 0) return
+        ensureTrailCapacity(2 * 6)
+        trailBuffer.clear()
+        putRaw(a.x, a.y, a.z, 1.0f, 0.75f, 0.1f)
+        putRaw(b.x, b.y, b.z, 1.0f, 0.75f, 0.1f)
+        drawColoredTrailStrip(2, 2.4f, 0.9f)
+        if (playback.showHudLabels && slantKm != null) {
+            projectToScreen(Vec3((a.x + b.x) / 2f, (a.y + b.y) / 2f, (a.z + b.z) / 2f), vpMatrix)?.let { sp ->
+                hudLabels.add(
+                    ProjectedHudLabel(
+                        id = "compare-line",
+                        title = com.example.domain.geo.UnitDisplay.distanceKm(slantKm, 2),
+                        subtitle = "",
+                        screenPos = sp,
+                        color = Color(1.0f, 0.75f, 0.1f),
+                        isSelected = false
+                    )
+                )
+            }
+        }
+    }
+
+    private fun ensureTrailCapacity(minFloats: Int) {
+        if (trailBuffer.capacity() >= minFloats) return
+        trailBuffer = allocateDirectFloats(max(minFloats, trailBuffer.capacity() * 2))
+    }
+
+    private fun putTrailVertex(x: Float, y: Float, z: Float, v: Float, range: Pair<Float, Float>?) {
+        val t = if (range == null) 0.5f else TrailColoring.normalize(v, range.first, range.second)
+        TrailColoring.ramp(t, trailTmpColor, 0)
+        trailBuffer.put(x); trailBuffer.put(y); trailBuffer.put(z)
+        trailBuffer.put(trailTmpColor[0]); trailBuffer.put(trailTmpColor[1]); trailBuffer.put(trailTmpColor[2])
+    }
+
     private fun drawAircraftTrajectoryAndDropLines(
         recordingId: String,
         track: AircraftTrack,
@@ -1426,6 +1981,7 @@ class FlightWorldRenderer(
             if (cachedTrailFlightId != recordingId ||
                 cachedTrailTrackId != track.id ||
                 cachedTrailCalMode != playback.groundCalibrationMode ||
+                cachedTrailDemVersion != com.example.domain.geo.TerrainElevation.version ||
                 abs(cachedTrailReliefScale - playback.terrainReliefScale) > 0.01f
             ) {
                 val count = (samples.size + step - 1) / step
@@ -1453,14 +2009,47 @@ class FlightWorldRenderer(
                 cachedTrailFlightId = recordingId
                 cachedTrailTrackId = track.id
                 cachedTrailCalMode = playback.groundCalibrationMode
+                cachedTrailDemVersion = com.example.domain.geo.TerrainElevation.version
                 cachedTrailReliefScale = playback.terrainReliefScale
             }
         }
 
         val currentSec = playback.currentTimeSeconds
 
+        val coloredTrail = playback.trailColorMode != TrailColorMode.TRACK
+        if (coloredTrail && playback.showTrailHistory && currentSec >= track.createdAtSeconds) {
+            val mode = playback.trailColorMode
+            val range = trailRangeCache.getOrPut("$recordingId|${track.id}|${mode.name}|${samples.size}") {
+                TrailColoring.rangeOf(track, mode)
+            }
+            val effectivePastTime = track.removedAtSeconds?.let { min(currentSec, it) } ?: currentSec
+            ensureTrailCapacity((samples.size / step + 4) * 6)
+            trailBuffer.clear()
+            var n = 0
+            var lastV = Float.NaN
+            var i = 0
+            while (i < samples.size) {
+                val s = samples[i]
+                if (s.timestampSeconds > effectivePastTime) break
+                val p = acmiSampleToWorldEnu(
+                    sample = s, refLat = refLat, refLon = refLon,
+                    minRecordedAltMeters = minRecordedAltMeters, playback = playback, terrainCeilingKm = terrainCeilingKm
+                )
+                lastV = TrailColoring.value(s, mode)
+                putTrailVertex(p.x, p.y, p.z, lastV, range)
+                n++
+                i += step
+            }
+            if (currentPos != null) {
+                putTrailVertex(currentPos.x, currentPos.y, currentPos.z, lastV, range)
+                n++
+            }
+            val a = if (trackActiveNow) { if (isSelected) 0.95f else 0.68f } else 0.45f
+            drawColoredTrailStrip(n, if (isSelected) 4.5f else 3.0f, a)
+        }
+
         // Past Trail History (up to track removal timestamp)
-        if (playback.showTrailHistory && currentSec >= track.createdAtSeconds) {
+        if (!coloredTrail && playback.showTrailHistory && currentSec >= track.createdAtSeconds) {
             val effectivePastTime = track.removedAtSeconds?.let { min(currentSec, it) } ?: currentSec
             var pastPoints = 0
             val neededFloats = (samples.size / step + 4) * 3
@@ -1630,9 +2219,7 @@ class FlightWorldRenderer(
         isSelected: Boolean
     ) {
         val mesh = AircraftMesh.getMesh(track.shape)
-        val scale = (camDistKm * 0.055f).coerceIn(0.14f, 0.85f) *
-            (if (isSelected) 1.18f else 0.96f) *
-            aircraftScaleMultiplier.coerceIn(0.5f, 4.0f)
+        val scale = AircraftScale.worldScaleKm(track.shape, mesh.wingtipSpanHalf, camDistKm, aircraftScaleMultiplier, if (isSelected) 1.18f else 0.96f)
         val wingHalfSpanKm = mesh.wingtipSpanHalf * scale
 
         val windowSeconds = 18.0
@@ -1663,7 +2250,7 @@ class FlightWorldRenderer(
                     terrainCeilingKm = terrainCeilingKm
                 )
                 val hdgRad = Math.toRadians(s.recordedHeadingDeg ?: s.calculatedTrackDeg ?: s.headingDeg)
-                val rollRad = Math.toRadians(s.rollDeg)
+                val rollRad = Math.toRadians(if (s.hasRecordedRoll) s.rollDeg else s.estRollDeg)
 
                 // Right vector in world ENU (+X East, +Y Up, -Z North)
                 val rightHorizX = cos(hdgRad).toFloat()
@@ -1711,6 +2298,7 @@ class FlightWorldRenderer(
             cachedGpxRefLat != refLat ||
             cachedGpxRefLon != refLon ||
             cachedGpxCalMode != playback.groundCalibrationMode ||
+            cachedGpxDemVersion != com.example.domain.geo.TerrainElevation.version ||
             abs(cachedGpxReliefScale - playback.terrainReliefScale) > 0.01f
         ) {
             val maxRenderPts = 1800
@@ -1719,6 +2307,8 @@ class FlightWorldRenderer(
             cachedGpxVertices = FloatArray(count * 3)
             cachedGpxTimestampsSec = DoubleArray(count)
             cachedGpxEpochMs = LongArray(count)
+            cachedGpxSpeedKt = FloatArray(count)
+            cachedGpxAltM = FloatArray(count)
 
             var outIdx = 0
             var i = 0
@@ -1738,6 +2328,8 @@ class FlightWorldRenderer(
                 cachedGpxVertices[outIdx * 3 + 2] = p.z
                 cachedGpxTimestampsSec[outIdx] = pt.relativeSeconds
                 cachedGpxEpochMs[outIdx] = pt.epochMillis ?: -1L
+                cachedGpxSpeedKt[outIdx] = pt.calculatedGroundSpeedKnots?.toFloat() ?: Float.NaN
+                cachedGpxAltM[outIdx] = pt.elevationMeters?.toFloat() ?: Float.NaN
                 outIdx++
                 i += step
             }
@@ -1746,6 +2338,7 @@ class FlightWorldRenderer(
             cachedGpxRefLat = refLat
             cachedGpxRefLon = refLon
             cachedGpxCalMode = playback.groundCalibrationMode
+            cachedGpxDemVersion = com.example.domain.geo.TerrainElevation.version
             cachedGpxReliefScale = playback.terrainReliefScale
         }
 
@@ -1763,7 +2356,29 @@ class FlightWorldRenderer(
 
         val currentRelSec = currentPoint?.relativeSeconds ?: playback.currentTimeSeconds
 
-        if (playback.showTrailHistory) {
+        val gpxColored = playback.trailColorMode != TrailColorMode.TRACK
+        if (gpxColored && playback.showTrailHistory) {
+            val mode = playback.trailColorMode
+            val vals = if (mode == TrailColorMode.SPEED) cachedGpxSpeedKt else cachedGpxAltM
+            val range = TrailColoring.range(vals, count)
+            ensureTrailCapacity((count + 4) * 6)
+            trailBuffer.clear()
+            var n = 0
+            var lastV = Float.NaN
+            for (idx in 0 until count) {
+                if (cachedGpxTimestampsSec[idx] > currentRelSec + 1e-4) break
+                lastV = vals[idx]
+                putTrailVertex(cachedGpxVertices[idx * 3], cachedGpxVertices[idx * 3 + 1], cachedGpxVertices[idx * 3 + 2], lastV, range)
+                n++
+            }
+            if (currentPos != null) {
+                putTrailVertex(currentPos.x, currentPos.y, currentPos.z, lastV, range)
+                n++
+            }
+            drawColoredTrailStrip(n, 4.5f, 0.95f)
+        }
+
+        if (!gpxColored && playback.showTrailHistory) {
             ensureDynamicBufferCapacity((count + 4) * 3)
             dynamicFloatBuffer.clear()
             var pastCount = 0
@@ -1878,8 +2493,13 @@ class FlightWorldRenderer(
 
             if (playback.showHudLabels) {
                 projectToScreen(currentPos, vpMatrix)?.let { screenOffset ->
-                    val eleStr = currentPoint.elevationMeters?.let { "${it.roundToInt()}m" } ?: "2D"
-                    val spdStr = currentPoint.calculatedGroundSpeedKnots?.let { "${it.roundToInt()}KT GS" } ?: "GPX"
+                    val eleStr = currentPoint.elevationMeters?.let { msl ->
+                        val u = if (com.example.domain.geo.UnitDisplay.metric) "m" else "ft"
+                        val k = if (com.example.domain.geo.UnitDisplay.metric) 1.0 else 3.28084
+                        val agl = com.example.domain.geo.TerrainElevation.aglMeters(currentPoint.latitude, currentPoint.longitude, msl)
+                        "MSL ${(msl * k).roundToInt()}$u" + (agl?.let { " AGL ${(it * k).roundToInt()}$u" } ?: "")
+                    } ?: "2D"
+                    val spdStr = currentPoint.calculatedGroundSpeedKnots?.let { if (com.example.domain.geo.UnitDisplay.metric) "${com.example.domain.geo.UnitDisplay.speedValue(it).roundToInt()}KMH GS" else "${it.roundToInt()}KT GS" } ?: "GPX"
                     hudLabels.add(
                         ProjectedHudLabel(
                             id = "gpx_${gpx.id}_$trackIndex",
@@ -1983,9 +2603,11 @@ class FlightWorldRenderer(
         b: Float
     ) {
         val mesh = AircraftMesh.getMesh(track.shape)
-        val scale = (camDistKm * 0.052f).coerceIn(0.14f, 0.85f) *
-            playback.aircraftScaleMultiplier.coerceIn(0.5f, 4.0f)
+        val scale = AircraftScale.worldScaleKm(track.shape, mesh.wingtipSpanHalf, camDistKm, playback.aircraftScaleMultiplier)
         val yawDeg = 180f - (point.calculatedTrackDeg ?: 0.0).toFloat()
+        val att = AttitudeEstimator.forGpx(track.points, findNearestGpxPointIndex(track.points, point.relativeSeconds))
+        val pitchDeg = -att.pitchDeg.toFloat()
+        val rollDeg = att.rollDeg.toFloat() // positive = right wing down
 
         val groundY = Terrain3DEngine.sampleTerrainElevationKm(
             eastKm = pos.x,
@@ -1995,23 +2617,33 @@ class FlightWorldRenderer(
         )
 
         // 1. Projected 3D Ground Shadow on the terrain surface
-        if (pos.y > groundY + 0.02f) {
-            Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, pos.x, groundY + 0.012f, pos.z)
-            Matrix.setIdentityM(rotMatrix, 0)
-            Matrix.rotateM(rotMatrix, 0, yawDeg, 0f, 1f, 0f)
-            Matrix.multiplyMM(tempMatrix, 0, modelMatrix, 0, rotMatrix, 0)
-            Matrix.setIdentityM(scaleMatrix, 0)
-            val shadowScale = scale * 0.92f
-            Matrix.scaleM(scaleMatrix, 0, shadowScale, 0.01f, shadowScale)
-            Matrix.multiplyMM(modelMatrix, 0, tempMatrix, 0, scaleMatrix, 0)
-            Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+        run {
+            AircraftPose.rotation(rotMatrix, yawDeg, pitchDeg, rollDeg)
+            AircraftPose.model(modelMatrix, pos.x, AircraftPose.originY(pos.y, groundY, mesh, rotMatrix, scale), pos.z, rotMatrix, scale)
+            val aglKm = (pos.y - AircraftPose.GROUND_PAD_KM - groundY).coerceAtLeast(0f)
+            val landY = Terrain3DEngine.sampleTerrainElevationKm(
+                eastKm = pos.x - aglKm * shSunX / shSunY, northKm = pos.z - aglKm * shSunZ / shSunY,
+                reliefScale = playback.terrainReliefScale, ceilingKm = terrainCeilingKm
+            )
+            val lx0 = pos.x - aglKm * shSunX / shSunY; val lz0 = pos.z - aglKm * shSunZ / shSunY
+            val tn = Terrain3DEngine.sampleTerrainNormal(lx0, lz0, playback.terrainReliefScale, terrainCeilingKm)
+            drawGroundShadow(track.shape, modelMatrix, landY + AircraftPose.SHADOW_LIFT_KM, AircraftPose.shadowAlpha(aglKm, 1f) * shadowK, aglKm, tn[0], tn[1], tn[2], lx0, lz0)
+        }
 
+        // 2. 3D Aircraft Model Transform
+        AircraftPose.rotation(rotMatrix, yawDeg, pitchDeg, rollDeg)
+        AircraftPose.model(modelMatrix, pos.x, AircraftPose.originY(pos.y, groundY, mesh, rotMatrix, scale), pos.z, rotMatrix, scale)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+
+        val texModel = TexturedAircraftModel.forShape(track.shape)
+        if (texModel != null) {
+            drawTexturedAircraft(texModel, r, g, b, false)
+        } else {
             GLES20.glUseProgram(litProgram)
             GLES20.glUniformMatrix4fv(litMvpHandle, 1, false, mvpMatrix, 0)
             GLES20.glUniformMatrix4fv(litModelHandle, 1, false, rotMatrix, 0)
-            GLES20.glUniform3f(litLightDirHandle, 0f, 1f, 0f)
-            GLES20.glUniform1f(litSpecPowerHandle, 1.0f)
+            setLight(litLightDirHandle, 0.38f, 0.82f, 0.42f); setAircraftDay(litDayHandle)
+            GLES20.glUniform1f(litSpecPowerHandle, 32.0f)
 
             val bodyBuf = mesh.bodyFloatBuffer
             bodyBuf.position(0)
@@ -2021,72 +2653,40 @@ class FlightWorldRenderer(
             GLES20.glEnableVertexAttribArray(litNormHandle)
             GLES20.glVertexAttribPointer(litNormHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, bodyBuf)
 
-            GLES20.glUniform4f(litColorHandle, 0.01f, 0.02f, 0.04f, 0.45f)
+            GLES20.glUniform4f(litColorHandle, r, g, b, 0.98f)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.bodyVertexCount)
+
+            // Canopy & Accents
+            val canopyBuf = mesh.accentFloatBuffer
+            canopyBuf.position(0)
+            GLES20.glVertexAttribPointer(litPosHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, canopyBuf)
+            canopyBuf.position(3)
+            GLES20.glVertexAttribPointer(litNormHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, canopyBuf)
+            GLES20.glUniform1f(litSpecPowerHandle, 64.0f)
+            GLES20.glUniform4f(litColorHandle, 0.90f, 0.98f, 1.0f, 0.94f)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.accentVertexCount)
+
+            // Afterburner Plume / Helicopter Rotor Blades
+            if (mesh.afterburnerVertexCount > 0) {
+                val burnerBuf = mesh.afterburnerFloatBuffer
+                burnerBuf.position(0)
+                GLES20.glVertexAttribPointer(litPosHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, burnerBuf)
+                burnerBuf.position(3)
+                GLES20.glVertexAttribPointer(litNormHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, burnerBuf)
+                val pulse = 0.84f + 0.16f * sin(totalFramesRendered * 0.35f)
+                if (track.shape.isRotorcraft) {
+                    GLES20.glUniform1f(litSpecPowerHandle, 48.0f)
+                    GLES20.glUniform4f(litColorHandle, 0.85f, 0.95f, 1.0f, 0.78f)
+                } else {
+                    GLES20.glUniform1f(litSpecPowerHandle, 96.0f)
+                    GLES20.glUniform4f(litColorHandle, 1.0f, 0.62f * pulse, 0.14f, 0.88f)
+                }
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.afterburnerVertexCount)
+            }
+
             GLES20.glDisableVertexAttribArray(litPosHandle)
             GLES20.glDisableVertexAttribArray(litNormHandle)
         }
-
-        // 2. 3D Aircraft Model Transform
-        Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, pos.x, pos.y, pos.z)
-
-        Matrix.setIdentityM(rotMatrix, 0)
-        Matrix.rotateM(rotMatrix, 0, yawDeg, 0f, 1f, 0f)
-
-        Matrix.multiplyMM(tempMatrix, 0, modelMatrix, 0, rotMatrix, 0)
-        Matrix.setIdentityM(scaleMatrix, 0)
-        Matrix.scaleM(scaleMatrix, 0, scale, scale, scale)
-        Matrix.multiplyMM(modelMatrix, 0, tempMatrix, 0, scaleMatrix, 0)
-        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
-
-        GLES20.glUseProgram(litProgram)
-        GLES20.glUniformMatrix4fv(litMvpHandle, 1, false, mvpMatrix, 0)
-        GLES20.glUniformMatrix4fv(litModelHandle, 1, false, rotMatrix, 0)
-        GLES20.glUniform3f(litLightDirHandle, 0.38f, 0.82f, 0.42f)
-        GLES20.glUniform1f(litSpecPowerHandle, 32.0f)
-
-        val bodyBuf = mesh.bodyFloatBuffer
-        bodyBuf.position(0)
-        GLES20.glEnableVertexAttribArray(litPosHandle)
-        GLES20.glVertexAttribPointer(litPosHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, bodyBuf)
-        bodyBuf.position(3)
-        GLES20.glEnableVertexAttribArray(litNormHandle)
-        GLES20.glVertexAttribPointer(litNormHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, bodyBuf)
-
-        GLES20.glUniform4f(litColorHandle, r, g, b, 0.98f)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.bodyVertexCount)
-
-        // Canopy & Accents
-        val canopyBuf = mesh.accentFloatBuffer
-        canopyBuf.position(0)
-        GLES20.glVertexAttribPointer(litPosHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, canopyBuf)
-        canopyBuf.position(3)
-        GLES20.glVertexAttribPointer(litNormHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, canopyBuf)
-        GLES20.glUniform1f(litSpecPowerHandle, 64.0f)
-        GLES20.glUniform4f(litColorHandle, 0.90f, 0.98f, 1.0f, 0.94f)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.accentVertexCount)
-
-        // Afterburner Plume / Helicopter Rotor Blades
-        if (mesh.afterburnerVertexCount > 0) {
-            val burnerBuf = mesh.afterburnerFloatBuffer
-            burnerBuf.position(0)
-            GLES20.glVertexAttribPointer(litPosHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, burnerBuf)
-            burnerBuf.position(3)
-            GLES20.glVertexAttribPointer(litNormHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, burnerBuf)
-            val pulse = 0.84f + 0.16f * sin(totalFramesRendered * 0.35f)
-            if (track.shape == AircraftShape.HELICOPTER) {
-                GLES20.glUniform1f(litSpecPowerHandle, 48.0f)
-                GLES20.glUniform4f(litColorHandle, 0.85f, 0.95f, 1.0f, 0.78f)
-            } else {
-                GLES20.glUniform1f(litSpecPowerHandle, 96.0f)
-                GLES20.glUniform4f(litColorHandle, 1.0f, 0.62f * pulse, 0.14f, 0.88f)
-            }
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.afterburnerVertexCount)
-        }
-
-        GLES20.glDisableVertexAttribArray(litPosHandle)
-        GLES20.glDisableVertexAttribArray(litNormHandle)
 
         // Wingtip & Tail Navigation Strobe Lights
         val nav = mesh.navLightOffsets
@@ -2100,14 +2700,14 @@ class FlightWorldRenderer(
             dynamicFloatBuffer.put(nav[0]); dynamicFloatBuffer.put(nav[1]); dynamicFloatBuffer.put(nav[2])
             dynamicFloatBuffer.position(0)
             GLES20.glUniform1f(linePointSizeHandle, 7.0f)
-            GLES20.glUniform4f(lineColorHandle, 1.0f, 0.18f, 0.22f, 0.96f)
+            setNavColor(nav[0])
             GLES20.glVertexAttribPointer(linePosHandle, 3, GLES20.GL_FLOAT, false, 0, dynamicFloatBuffer)
             GLES20.glDrawArrays(GLES20.GL_POINTS, 0, 1)
 
             dynamicFloatBuffer.clear()
             dynamicFloatBuffer.put(nav[3]); dynamicFloatBuffer.put(nav[4]); dynamicFloatBuffer.put(nav[5])
             dynamicFloatBuffer.position(0)
-            GLES20.glUniform4f(lineColorHandle, 0.12f, 1.0f, 0.42f, 0.96f)
+            setNavColor(nav[3])
             GLES20.glVertexAttribPointer(linePosHandle, 3, GLES20.GL_FLOAT, false, 0, dynamicFloatBuffer)
             GLES20.glDrawArrays(GLES20.GL_POINTS, 0, 1)
 
@@ -2120,6 +2720,74 @@ class FlightWorldRenderer(
 
             GLES20.glDisableVertexAttribArray(linePosHandle)
         }
+    }
+
+
+    private fun ensureAircraftTexture(model: TexturedAircraftModel): Int {
+        aircraftTextureIds[model]?.let { return it }
+        val bmp = android.graphics.BitmapFactory.decodeByteArray(model.textureJpeg, 0, model.textureJpeg.size) ?: return 0
+        val ids = IntArray(1)
+        GLES20.glGenTextures(1, ids, 0)
+        if (ids[0] == 0) { bmp.recycle(); return 0 }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+        GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
+        bmp.recycle()
+        aircraftTextureIds[model] = ids[0]
+        return ids[0]
+    }
+
+    private fun drawTexturedPart(buf: java.nio.FloatBuffer, count: Int) {
+        buf.position(0)
+        GLES20.glVertexAttribPointer(acTexPosHandle, 3, GLES20.GL_FLOAT, false, TexturedAircraftModel.STRIDE_BYTES, buf)
+        buf.position(3)
+        GLES20.glVertexAttribPointer(acTexNormHandle, 3, GLES20.GL_FLOAT, false, TexturedAircraftModel.STRIDE_BYTES, buf)
+        buf.position(6)
+        GLES20.glVertexAttribPointer(acTexUvHandle, 2, GLES20.GL_FLOAT, false, TexturedAircraftModel.STRIDE_BYTES, buf)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, count)
+    }
+
+    /**
+     * Draws a textured model with the current [modelMatrix]/[rotMatrix]/[mvpMatrix] (translate, yaw, pitch, roll, scale).
+     * Main and tail rotor spin about their pivots; the spin is decorative (frame based), not telemetry.
+     */
+    private fun drawTexturedAircraft(model: TexturedAircraftModel, tr: Float, tg: Float, tb: Float, isSelected: Boolean) {
+        val tex = ensureAircraftTexture(model)
+        if (tex == 0 || acTexProgram == 0) return
+        GLES20.glUseProgram(acTexProgram)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
+        GLES20.glUniform1i(acTexSamplerHandle, 0)
+        setLight(acTexLightHandle, 0.38f, 0.82f, 0.42f); setAircraftDay(acTexDayHandle)
+        GLES20.glUniform4f(acTexTintHandle, tr, tg, tb, if (isSelected) 1f else 0f)
+        GLES20.glUniformMatrix4fv(acTexModelHandle, 1, false, rotMatrix, 0)
+        GLES20.glEnableVertexAttribArray(acTexPosHandle)
+        GLES20.glEnableVertexAttribArray(acTexNormHandle)
+        GLES20.glEnableVertexAttribArray(acTexUvHandle)
+
+        val base = modelMatrix.copyOf()
+        GLES20.glUniformMatrix4fv(acTexMvpHandle, 1, false, mvpMatrix, 0)
+        drawTexturedPart(model.body, model.bodyVertexCount)
+
+        val part = FloatArray(16); val pm = FloatArray(16); val mv = FloatArray(16)
+        for (rotor in model.rotors) {
+            Matrix.setIdentityM(part, 0)
+            Matrix.translateM(part, 0, rotor.pivot[0], rotor.pivot[1], rotor.pivot[2])
+            Matrix.rotateM(part, 0, (totalFramesRendered * rotor.degPerFrame) % 360f, rotor.axis[0], rotor.axis[1], rotor.axis[2])
+            Matrix.multiplyMM(pm, 0, base, 0, part, 0)
+            Matrix.multiplyMM(mv, 0, vpMatrix, 0, pm, 0)
+            GLES20.glUniformMatrix4fv(acTexMvpHandle, 1, false, mv, 0)
+            drawTexturedPart(rotor.buffer, rotor.vertexCount)
+        }
+
+        GLES20.glDisableVertexAttribArray(acTexPosHandle)
+        GLES20.glDisableVertexAttribArray(acTexNormHandle)
+        GLES20.glDisableVertexAttribArray(acTexUvHandle)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
     }
 
     /**
@@ -2140,14 +2808,13 @@ class FlightWorldRenderer(
         terrainCeilingKm: Float
     ) {
         val mesh = AircraftMesh.getMesh(track.shape)
-        val scale = (camDistKm * 0.055f).coerceIn(0.14f, 0.85f) *
-            (if (isSelected) 1.18f else 0.96f) *
-            playback.aircraftScaleMultiplier.coerceIn(0.5f, 4.0f)
+        val scale = AircraftScale.worldScaleKm(track.shape, mesh.wingtipSpanHalf, camDistKm, playback.aircraftScaleMultiplier, if (isSelected) 1.18f else 0.96f)
 
         val orientDeg = (sample.recordedHeadingDeg ?: sample.calculatedTrackDeg ?: sample.headingDeg).toFloat()
         val yawDeg = 180f - orientDeg
-        val pitchDeg = -sample.pitchDeg.toFloat()
-        val rollDeg = -sample.rollDeg.toFloat()
+        // Recorded attitude when the file has it; otherwise an estimate (flight-path angle, coordinated bank).
+        val pitchDeg = -(if (sample.hasRecordedPitch) sample.pitchDeg else sample.estPitchDeg).toFloat()
+        val rollDeg = (if (sample.hasRecordedRoll) sample.rollDeg else sample.estRollDeg).toFloat() // Tacview: positive = right wing down
 
         // 1. Draw 3D Projected Ground Shadow on the terrain surface beneath the aircraft
         val groundY = Terrain3DEngine.sampleTerrainElevationKm(
@@ -2156,25 +2823,34 @@ class FlightWorldRenderer(
             reliefScale = playback.terrainReliefScale,
             ceilingKm = terrainCeilingKm
         )
-        if (pos.y > groundY + 0.02f) {
-            Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, pos.x, groundY + 0.015f, pos.z)
-            Matrix.setIdentityM(rotMatrix, 0)
-            Matrix.rotateM(rotMatrix, 0, yawDeg, 0f, 1f, 0f)
-            Matrix.multiplyMM(tempMatrix, 0, modelMatrix, 0, rotMatrix, 0)
-            Matrix.setIdentityM(scaleMatrix, 0)
-            // Flatten Y to project shadow silhouette onto terrain plane
-            val shadowScale = scale * 0.92f
-            Matrix.scaleM(scaleMatrix, 0, shadowScale, 0.01f, shadowScale)
-            Matrix.multiplyMM(modelMatrix, 0, tempMatrix, 0, scaleMatrix, 0)
-            Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+        run {
+            AircraftPose.rotation(rotMatrix, yawDeg, pitchDeg, rollDeg)
+            AircraftPose.model(modelMatrix, pos.x, AircraftPose.originY(pos.y, groundY, mesh, rotMatrix, scale), pos.z, rotMatrix, scale)
+            val aglKm = (pos.y - AircraftPose.GROUND_PAD_KM - groundY).coerceAtLeast(0f)
+            val landY = Terrain3DEngine.sampleTerrainElevationKm(
+                eastKm = pos.x - aglKm * shSunX / shSunY, northKm = pos.z - aglKm * shSunZ / shSunY,
+                reliefScale = playback.terrainReliefScale, ceilingKm = terrainCeilingKm
+            )
+            val lx0 = pos.x - aglKm * shSunX / shSunY; val lz0 = pos.z - aglKm * shSunZ / shSunY
+            val tn = Terrain3DEngine.sampleTerrainNormal(lx0, lz0, playback.terrainReliefScale, terrainCeilingKm)
+            drawGroundShadow(track.shape, modelMatrix, landY + AircraftPose.SHADOW_LIFT_KM, AircraftPose.shadowAlpha(aglKm, if (isSelected) 1f else 0.85f) * shadowK, aglKm, tn[0], tn[1], tn[2], lx0, lz0)
+        }
 
+        // 2. Build Aircraft 3D World Transform (Translate -> Yaw -> Pitch -> Roll -> Scale)
+        AircraftPose.rotation(rotMatrix, yawDeg, pitchDeg, rollDeg)
+        AircraftPose.model(modelMatrix, pos.x, AircraftPose.originY(pos.y, groundY, mesh, rotMatrix, scale), pos.z, rotMatrix, scale)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+
+        val texModel = TexturedAircraftModel.forShape(track.shape)
+        if (texModel != null) {
+            drawTexturedAircraft(texModel, track.colorRole.color.red, track.colorRole.color.green, track.colorRole.color.blue, isSelected)
+        } else {
             GLES20.glUseProgram(litProgram)
             GLES20.glUniformMatrix4fv(litMvpHandle, 1, false, mvpMatrix, 0)
             GLES20.glUniformMatrix4fv(litModelHandle, 1, false, rotMatrix, 0)
-            GLES20.glUniform3f(litLightDirHandle, 0f, 1f, 0f)
-            GLES20.glUniform1f(litSpecPowerHandle, 1.0f)
+            setLight(litLightDirHandle, 0.38f, 0.82f, 0.42f); setAircraftDay(litDayHandle)
 
+            // Draw Metallic Aircraft Airframe Body
             val bodyBuf = mesh.bodyFloatBuffer
             bodyBuf.position(0)
             GLES20.glEnableVertexAttribArray(litPosHandle)
@@ -2183,83 +2859,49 @@ class FlightWorldRenderer(
             GLES20.glEnableVertexAttribArray(litNormHandle)
             GLES20.glVertexAttribPointer(litNormHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, bodyBuf)
 
-            GLES20.glUniform4f(litColorHandle, 0.01f, 0.02f, 0.04f, if (isSelected) 0.52f else 0.34f)
+            val c = track.colorRole.color
+            GLES20.glUniform1f(litSpecPowerHandle, 32.0f)
+            GLES20.glUniform4f(litColorHandle, c.red, c.green, c.blue, 1.0f)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.bodyVertexCount)
+
+            // Draw High-Gloss Bubble Canopy & Radome / Missile Accents
+            val canopyBuf = mesh.accentFloatBuffer
+            canopyBuf.position(0)
+            GLES20.glVertexAttribPointer(litPosHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, canopyBuf)
+            canopyBuf.position(3)
+            GLES20.glVertexAttribPointer(litNormHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, canopyBuf)
+
+            GLES20.glUniform1f(litSpecPowerHandle, 64.0f)
+            if (isSelected) {
+                GLES20.glUniform4f(litColorHandle, 0.92f, 0.98f, 1.0f, 0.96f)
+            } else {
+                GLES20.glUniform4f(litColorHandle, 0.72f, 0.88f, 0.98f, 0.88f)
+            }
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.accentVertexCount)
+
+            // 3. Draw 3D Afterburner Exhaust Plume (or Helicopter Rotor Blades)
+            if (mesh.afterburnerVertexCount > 0) {
+                val burnerBuf = mesh.afterburnerFloatBuffer
+                burnerBuf.position(0)
+                GLES20.glVertexAttribPointer(litPosHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, burnerBuf)
+                burnerBuf.position(3)
+                GLES20.glVertexAttribPointer(litNormHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, burnerBuf)
+
+                val pulse = 0.84f + 0.16f * sin(totalFramesRendered * 0.35f)
+                if (track.shape.isRotorcraft) {
+                    GLES20.glUniform1f(litSpecPowerHandle, 48.0f)
+                    GLES20.glUniform4f(litColorHandle, 0.85f, 0.95f, 1.0f, 0.78f)
+                } else {
+                    // Glowing amber-cyan afterburner flame cone
+                    GLES20.glUniform1f(litSpecPowerHandle, 96.0f)
+                    GLES20.glUniform4f(litColorHandle, 1.0f, 0.62f * pulse, 0.14f, 0.88f)
+                }
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.afterburnerVertexCount)
+            }
+
             GLES20.glDisableVertexAttribArray(litPosHandle)
             GLES20.glDisableVertexAttribArray(litNormHandle)
         }
-
-        // 2. Build Aircraft 3D World Transform (Translate -> Yaw -> Pitch -> Roll -> Scale)
-        Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, pos.x, pos.y, pos.z)
-
-        Matrix.setIdentityM(rotMatrix, 0)
-        Matrix.rotateM(rotMatrix, 0, yawDeg, 0f, 1f, 0f)
-        Matrix.rotateM(rotMatrix, 0, pitchDeg, 1f, 0f, 0f)
-        Matrix.rotateM(rotMatrix, 0, rollDeg, 0f, 0f, 1f)
-
-        Matrix.multiplyMM(tempMatrix, 0, modelMatrix, 0, rotMatrix, 0)
-        Matrix.setIdentityM(scaleMatrix, 0)
-        Matrix.scaleM(scaleMatrix, 0, scale, scale, scale)
-        Matrix.multiplyMM(modelMatrix, 0, tempMatrix, 0, scaleMatrix, 0)
-        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
-
-        GLES20.glUseProgram(litProgram)
-        GLES20.glUniformMatrix4fv(litMvpHandle, 1, false, mvpMatrix, 0)
-        GLES20.glUniformMatrix4fv(litModelHandle, 1, false, rotMatrix, 0)
-        GLES20.glUniform3f(litLightDirHandle, 0.38f, 0.82f, 0.42f)
-
-        // Draw Metallic Aircraft Airframe Body
-        val bodyBuf = mesh.bodyFloatBuffer
-        bodyBuf.position(0)
-        GLES20.glEnableVertexAttribArray(litPosHandle)
-        GLES20.glVertexAttribPointer(litPosHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, bodyBuf)
-        bodyBuf.position(3)
-        GLES20.glEnableVertexAttribArray(litNormHandle)
-        GLES20.glVertexAttribPointer(litNormHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, bodyBuf)
-
-        val c = track.colorRole.color
-        GLES20.glUniform1f(litSpecPowerHandle, 32.0f)
-        GLES20.glUniform4f(litColorHandle, c.red, c.green, c.blue, 1.0f)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.bodyVertexCount)
-
-        // Draw High-Gloss Bubble Canopy & Radome / Missile Accents
-        val canopyBuf = mesh.accentFloatBuffer
-        canopyBuf.position(0)
-        GLES20.glVertexAttribPointer(litPosHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, canopyBuf)
-        canopyBuf.position(3)
-        GLES20.glVertexAttribPointer(litNormHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, canopyBuf)
-
-        GLES20.glUniform1f(litSpecPowerHandle, 64.0f)
-        if (isSelected) {
-            GLES20.glUniform4f(litColorHandle, 0.92f, 0.98f, 1.0f, 0.96f)
-        } else {
-            GLES20.glUniform4f(litColorHandle, 0.72f, 0.88f, 0.98f, 0.88f)
-        }
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.accentVertexCount)
-
-        // 3. Draw 3D Afterburner Exhaust Plume (or Helicopter Rotor Blades)
-        if (mesh.afterburnerVertexCount > 0) {
-            val burnerBuf = mesh.afterburnerFloatBuffer
-            burnerBuf.position(0)
-            GLES20.glVertexAttribPointer(litPosHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, burnerBuf)
-            burnerBuf.position(3)
-            GLES20.glVertexAttribPointer(litNormHandle, 3, GLES20.GL_FLOAT, false, AircraftMesh.STRIDE_BYTES, burnerBuf)
-
-            val pulse = 0.84f + 0.16f * sin(totalFramesRendered * 0.35f)
-            if (track.shape == AircraftShape.HELICOPTER) {
-                GLES20.glUniform1f(litSpecPowerHandle, 48.0f)
-                GLES20.glUniform4f(litColorHandle, 0.85f, 0.95f, 1.0f, 0.78f)
-            } else {
-                // Glowing amber-cyan afterburner flame cone
-                GLES20.glUniform1f(litSpecPowerHandle, 96.0f)
-                GLES20.glUniform4f(litColorHandle, 1.0f, 0.62f * pulse, 0.14f, 0.88f)
-            }
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.afterburnerVertexCount)
-        }
-
-        GLES20.glDisableVertexAttribArray(litPosHandle)
-        GLES20.glDisableVertexAttribArray(litNormHandle)
 
         // 4. Draw 3D Navigation Strobe Lights (Red Port, Green Starboard, White Tail) & Selected 3D Attitude Ring
         drawAircraftNavLightsAndGizmo(
@@ -2290,7 +2932,7 @@ class FlightWorldRenderer(
             dynamicFloatBuffer.put(nav[0]); dynamicFloatBuffer.put(nav[1]); dynamicFloatBuffer.put(nav[2])
             dynamicFloatBuffer.position(0)
             GLES20.glUniform1f(linePointSizeHandle, if (isSelected) 7.5f else 5.5f)
-            GLES20.glUniform4f(lineColorHandle, 1.0f, 0.18f, 0.22f, 0.96f)
+            setNavColor(nav[0])
             GLES20.glVertexAttribPointer(linePosHandle, 3, GLES20.GL_FLOAT, false, 0, dynamicFloatBuffer)
             GLES20.glDrawArrays(GLES20.GL_POINTS, 0, 1)
 
@@ -2298,7 +2940,7 @@ class FlightWorldRenderer(
             dynamicFloatBuffer.clear()
             dynamicFloatBuffer.put(nav[3]); dynamicFloatBuffer.put(nav[4]); dynamicFloatBuffer.put(nav[5])
             dynamicFloatBuffer.position(0)
-            GLES20.glUniform4f(lineColorHandle, 0.12f, 1.0f, 0.42f, 0.96f)
+            setNavColor(nav[3])
             GLES20.glVertexAttribPointer(linePosHandle, 3, GLES20.GL_FLOAT, false, 0, dynamicFloatBuffer)
             GLES20.glDrawArrays(GLES20.GL_POINTS, 0, 1)
 
@@ -2523,6 +3165,68 @@ class FlightWorldRenderer(
 
     companion object {
         // Upgraded Blinn-Phong + Hemisphere Ambient + Fresnel Rim 3D Shader
+        private const val SKY_VERT_SHADER = """
+            attribute vec2 aPos;
+            varying float vY;
+            void main() {
+                vY = aPos.y;
+                gl_Position = vec4(aPos, 0.999, 1.0);
+            }
+        """
+        private const val SKY_FRAG_SHADER = """
+            precision mediump float;
+            uniform float uHorizon;
+            uniform vec3 uHazeC;
+            uniform vec3 uMidC;
+            uniform vec3 uZenC;
+            uniform vec3 uBelowC;
+            varying float vY;
+            void main() {
+                vec3 haze = uHazeC;
+                vec3 mid = uMidC;
+                vec3 zenith = uZenC;
+                vec3 below = uBelowC;
+                float span = max(0.35, 1.6 - uHorizon);
+                float t = clamp((vY - uHorizon) / span, 0.0, 1.0);
+                vec3 sky = t < 0.35 ? mix(haze, mid, smoothstep(0.0, 0.35, t)) : mix(mid, zenith, smoothstep(0.35, 1.0, t));
+                float d = clamp((uHorizon - vY) / 1.2, 0.0, 1.0);
+                vec3 gnd = mix(haze * 0.93, below, d);
+                gl_FragColor = vec4(vY >= uHorizon ? sky : gnd, 1.0);
+            }
+        """
+        private const val STAR_VERT_SHADER = """
+            uniform mat4 uVP;
+            uniform float uSizeScale;
+            attribute vec4 aStar;
+            varying float vBright;
+            varying float vUp;
+            varying float vTint;
+            void main() {
+                gl_Position = uVP * vec4(aStar.xyz, 1.0);
+                gl_Position.z = gl_Position.w * 0.999;
+                vBright = aStar.w;
+                vUp = aStar.y;
+                vTint = fract(aStar.w * 91.7 + aStar.x * 13.1);
+                gl_PointSize = (1.3 + 2.6 * aStar.w) * uSizeScale;
+            }
+        """
+        private const val STAR_FRAG_SHADER = """
+            precision mediump float;
+            uniform float uVis;
+            uniform float uTime;
+            varying float vBright;
+            varying float vUp;
+            varying float vTint;
+            void main() {
+                if (vUp < 0.0) discard;
+                float d = length(gl_PointCoord - vec2(0.5));
+                float a = smoothstep(0.5, 0.05, d);
+                float tw = 0.88 + 0.12 * sin(uTime * 2.3 + vTint * 60.0);
+                vec3 col = mix(vec3(1.0, 0.86, 0.72), vec3(0.78, 0.88, 1.0), vTint);
+                float horizonFade = smoothstep(0.0, 0.14, vUp);
+                gl_FragColor = vec4(col, a * vBright * uVis * tw * horizonFade);
+            }
+        """
         private const val LIT_VERT_SHADER = """
             uniform mat4 uMVP;
             uniform mat4 uModel;
@@ -2542,6 +3246,7 @@ class FlightWorldRenderer(
             uniform vec4 uColor;
             uniform vec3 uLightDir;
             uniform float uSpecPower;
+            uniform vec3 uDay;
             varying vec3 vWorldNormal;
             varying vec3 vViewPos;
             void main() {
@@ -2564,7 +3269,45 @@ class FlightWorldRenderer(
                 float rim = pow(1.0 - max(abs(dot(N, V)), 0.0), 2.5) * 0.22;
 
                 vec3 litRgb = uColor.rgb * (ambient + diff * 0.68) + vec3(spec + rim * 0.65);
-                gl_FragColor = vec4(clamp(litRgb, 0.0, 1.0), uColor.a);
+                gl_FragColor = vec4(clamp(litRgb * uDay, 0.0, 1.0), uColor.a);
+            }
+        """
+
+        private const val AC_TEX_VERT_SHADER = """
+            uniform mat4 uMVP;
+            uniform mat4 uModel;
+            attribute vec3 aPosition;
+            attribute vec3 aNormal;
+            attribute vec2 aTexCoord;
+            varying vec3 vWorldNormal;
+            varying vec2 vTexCoord;
+            void main() {
+                gl_Position = uMVP * vec4(aPosition, 1.0);
+                vWorldNormal = normalize((uModel * vec4(aNormal, 0.0)).xyz);
+                vTexCoord = aTexCoord;
+            }
+        """
+
+        private const val AC_TEX_FRAG_SHADER = """
+            precision mediump float;
+            uniform sampler2D uTexture;
+            uniform vec3 uLightDir;
+            uniform vec4 uTint;
+            uniform vec3 uDay;
+            varying vec3 vWorldNormal;
+            varying vec2 vTexCoord;
+            void main() {
+                vec3 N = normalize(vWorldNormal);
+                vec3 L = normalize(uLightDir);
+                float skyWeight = 0.5 * (N.y + 1.0);
+                vec3 ambient = mix(vec3(0.30, 0.33, 0.38), vec3(0.62, 0.68, 0.76), skyWeight);
+                float diff = max(dot(N, L), 0.0);
+                vec3 base = texture2D(uTexture, vTexCoord).rgb;
+                // light 22 percent tint of the track colour keeps tracks tell-apart without hiding the texture
+                base = mix(base, base * (uTint.rgb * 1.25 + 0.1), 0.22);
+                vec3 lit = base * (ambient + diff * 0.62);
+                if (uTint.a > 0.5) lit = lit * 1.12;
+                gl_FragColor = vec4(clamp(lit * uDay, 0.0, 1.0), 1.0);
             }
         """
 
@@ -2578,11 +3321,35 @@ class FlightWorldRenderer(
             }
         """
 
+        private const val TRAIL_VERT_SHADER = """
+            uniform mat4 uMVP;
+            attribute vec3 aPosition;
+            attribute vec3 aColor;
+            varying vec3 vColor;
+            void main() {
+                gl_Position = uMVP * vec4(aPosition, 1.0);
+                vColor = aColor;
+            }
+        """
+
+        private const val TRAIL_FRAG_SHADER = """
+            precision mediump float;
+            uniform float uAlpha;
+            uniform float uNight;
+            varying vec3 vColor;
+            void main() {
+                // At night the track line is brightened so it stays clearly visible on the dark ground
+                vec3 c = clamp(vColor * (1.0 + 0.55 * uNight) + 0.12 * uNight, 0.0, 1.0);
+                gl_FragColor = vec4(c, min(1.0, uAlpha * (1.0 + 0.5 * uNight)));
+            }
+        """
+
         private const val LINE_FRAG_SHADER = """
             precision mediump float;
             uniform vec4 uColor;
+            uniform float uNight;
             void main() {
-                gl_FragColor = uColor;
+                gl_FragColor = vec4(clamp(uColor.rgb * (1.0 + 0.45 * uNight) + 0.08 * uNight * uColor.a, 0.0, 1.0), uColor.a);
             }
         """
 
@@ -2612,6 +3379,7 @@ class FlightWorldRenderer(
             uniform float uAlpha;
             uniform vec3 uLightDir;
             uniform float uReliefActive;
+            uniform vec3 uDay;
             void main() {
                 vec4 tex = texture2D(uTexture, vTexCoord);
                 if (uReliefActive > 0.5) {
@@ -2623,9 +3391,9 @@ class FlightWorldRenderer(
                     float contourLine = smoothstep(0.0, 0.06, contourPhase) * (1.0 - smoothstep(0.94, 1.0, contourPhase));
                     float contourFactor = mix(0.88, 1.0, contourLine);
                     vec3 shaded = tex.rgb * hillshade * contourFactor;
-                    gl_FragColor = vec4(clamp(shaded, 0.0, 1.0), tex.a * uAlpha);
+                    gl_FragColor = vec4(clamp(shaded * uDay, 0.0, 1.0), tex.a * uAlpha);
                 } else {
-                    gl_FragColor = vec4(tex.rgb, tex.a * uAlpha);
+                    gl_FragColor = vec4(clamp(tex.rgb * uDay, 0.0, 1.0), tex.a * uAlpha);
                 }
             }
         """

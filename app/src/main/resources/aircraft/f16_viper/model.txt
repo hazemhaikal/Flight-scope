@@ -1,0 +1,4 @@
+atlas atlas.jpg
+body body.f32
+nav -0.955 0.000 -0.210 0.955 0.000 -0.210 0.000 0.364 -0.997
+credit F-16 model: "F-16 Fighter Jet" by iedalton . Source: https://sketchfab.com/3d-models/f-16-fighter-jet-d84491f443384ee488593cc6f0f0839e

@@ -86,7 +86,13 @@ data class TelemetrySample(
      * between consecutive horizontal positions when displacement > 0.5 m, or null when stationary.
      */
     val calculatedTrackDeg: Double? = null,
-    val hasRecordedGs: Boolean = false
+    val hasRecordedGs: Boolean = false,
+    /** True only when the recording explicitly carried roll / pitch for this sample (not the 0.0 default). */
+    val hasRecordedRoll: Boolean = false,
+    val hasRecordedPitch: Boolean = false,
+    /** ESTIMATED attitude (flight-path angle and coordinated-turn bank), display only. Never a recorded value. */
+    val estPitchDeg: Double = 0.0,
+    val estRollDeg: Double = 0.0
 ) {
     val altitudeFeet: Double get() = altitudeMeters * 3.28084
     val radarAltFeet: Double? get() = radarAltMeters?.let { it * 3.28084 }
@@ -109,10 +115,25 @@ enum class AircraftShape(
 ) {
     F16_VIPER("f16_viper", "F-16 Multirole Fighter", "F-16 Jet"),
     F22_RAPTOR("f22_raptor", "F-22 Stealth Twin-Tail", "F-22 Stealth"),
-    SU27_FLANKER("su27_flanker", "F-15 / Su-27 Twin-Jet", "Twin-Jet"),
+    SU27_FLANKER("su27_flanker", "Generic Twin-Jet (F-15 / F-14 / F-18 / MiG-29 class, not a specific type model)", "Generic Twin-Jet"),
+    SU27_SUKHOI("su27_sukhoi", "Sukhoi Su-27 Flanker", "Su-27"),
+    STEALTH_GENERIC("stealth_generic", "Generic Stealth Fighter (F-35 class, not an F-35 model)", "Generic Stealth"),
     DELTA_MIRAGE("delta_mirage", "Mirage / Typhoon Delta", "Delta Wing"),
     COMMERCIAL_AIRLINER("airliner", "Commercial Airliner", "Airliner"),
-    HELICOPTER("helicopter", "Tactical Helicopter", "Helicopter");
+    HELICOPTER("helicopter", "Tactical Helicopter", "Helicopter"),
+    MI24_HIND("mi24_hind", "Mi-24 Hind Attack Helicopter", "Mi-24 Hind"),
+    AH64_APACHE("ah64_apache", "AH-64 Apache Attack Helicopter", "AH-64 Apache"),
+    CH47_CHINOOK("ch47_chinook", "CH-47 Chinook Tandem-Rotor", "CH-47 Chinook"),
+    KA52_ALLIGATOR("ka52_alligator", "Ka-52 Alligator Coaxial Attack", "Ka-52"),
+    RAFALE("rafale", "Dassault Rafale Canard Delta", "Rafale"),
+    MIRAGE2000("mirage2000", "Mirage 2000 Delta", "Mirage 2000"),
+    C130_HERCULES("c130_hercules", "C-130 Hercules Transport", "C-130"),
+    CASA_C295("casa_c295", "CASA/Airbus C-295 Transport", "CASA C-295");
+
+    /** Rotor blades live in the exhaust/rotor mesh buffer, so they are drawn as rotor, not as a flame. */
+    val isRotorcraft: Boolean
+        get() = this == HELICOPTER || this == MI24_HIND || this == AH64_APACHE ||
+            this == CH47_CHINOOK || this == KA52_ALLIGATOR
 
     companion object {
         fun fromId(id: String?): AircraftShape? = entries.firstOrNull { it.id == id }
@@ -120,10 +141,20 @@ enum class AircraftShape(
         fun inferFromTrack(callsign: String, aircraftType: String): AircraftShape {
             val combined = "$callsign $aircraftType".lowercase()
             return when {
-                "f-22" in combined || "f22" in combined || "raptor" in combined || "f-35" in combined || "f35" in combined -> F22_RAPTOR
-                "f-15" in combined || "f15" in combined || "su-27" in combined || "su27" in combined || "su-35" in combined || "f-14" in combined || "f-18" in combined || "fa-18" in combined || "mig-29" in combined -> SU27_FLANKER
+                "mi-24" in combined || "mi24" in combined || "mi-35" in combined || "mi35" in combined || "hind" in combined -> MI24_HIND
+                "ah-64" in combined || "ah64" in combined || "apache" in combined -> AH64_APACHE
+                "ch-47" in combined || "ch47" in combined || "chinook" in combined -> CH47_CHINOOK
+                "ka-52" in combined || "ka52" in combined || "alligator" in combined || "hokum" in combined -> KA52_ALLIGATOR
+                "f-22" in combined || "f22" in combined || "raptor" in combined -> F22_RAPTOR
+                "f-35" in combined || "f35" in combined || "lightning ii" in combined -> STEALTH_GENERIC
+                "su-27" in combined || "su27" in combined || "su-30" in combined || "su30" in combined || "su-35" in combined || "su35" in combined || "flanker" in combined -> SU27_SUKHOI
+                "f-15" in combined || "f15" in combined || "f-14" in combined || "f-18" in combined || "fa-18" in combined || "mig-29" in combined -> SU27_FLANKER
+                "rafale" in combined -> RAFALE
+                "mirage 2000" in combined || "mirage2000" in combined || "mirage-2000" in combined || "m2000" in combined -> MIRAGE2000
+                "c-295" in combined || "c295" in combined || "casa" in combined -> CASA_C295
+                "c-130" in combined || "c130" in combined || "hercules" in combined -> C130_HERCULES
                 "mirage" in combined || "rafale" in combined || "typhoon" in combined || "gripen" in combined -> DELTA_MIRAGE
-                "737" in combined || "747" in combined || "777" in combined || "a320" in combined || "a330" in combined || "airliner" in combined || "c-17" in combined || "c-130" in combined || "il-76" in combined -> COMMERCIAL_AIRLINER
+                "737" in combined || "747" in combined || "777" in combined || "a320" in combined || "a330" in combined || "airliner" in combined || "c-17" in combined || "il-76" in combined -> COMMERCIAL_AIRLINER
                 "uh-60" in combined || "ah-64" in combined || "mi-8" in combined || "mi-24" in combined || "ka-50" in combined || "heli" in combined || "apache" in combined || "blackhawk" in combined -> HELICOPTER
                 else -> F16_VIPER
             }
@@ -192,7 +223,7 @@ data class FlightRecording(
 enum class GroundCalibrationMode(val shortLabel: String) {
     AUTO_AGL("GND AUTO"),
     ON_GROUND("ON GND"),
-    RAW_MSL("ALT MSL")
+    RAW_MSL("RAW ALT, FLAT GND")
 }
 
 data class PlaybackUiState(
@@ -203,6 +234,14 @@ data class PlaybackUiState(
     val cameraPreset: CameraPreset = CameraPreset.ORBIT,
     val gestureMode: ViewportGestureMode = ViewportGestureMode.ORBIT,
     val showTrailHistory: Boolean = true,
+    val trailColorMode: TrailColorMode = TrailColorMode.TRACK,
+    val radarMode: RadarMode = RadarMode.OFF,
+    /** Sun/sky from the recording time; false = fixed daylight. */
+    val lightAuto: Boolean = false,
+    val sunAzimuthDeg: Float = 40f,
+    val sunElevationDeg: Float = 60f,
+    val radarRangeKm: Float = 18.52f,
+    val compareAircraftId: String = "",
     val showFuturePath: Boolean = true,
     val showDropLines: Boolean = true,
     val showGroundGrid: Boolean = true,
@@ -292,7 +331,11 @@ object TelemetryInterpolator {
             recordedMach = interpRecMach,
             recordedHeadingDeg = interpRecHdg,
             calculatedTrackDeg = interpCalcTrack,
-            hasRecordedGs = s0.hasRecordedGs && s1.hasRecordedGs
+            hasRecordedGs = s0.hasRecordedGs && s1.hasRecordedGs,
+            hasRecordedRoll = s0.hasRecordedRoll && s1.hasRecordedRoll,
+            hasRecordedPitch = s0.hasRecordedPitch && s1.hasRecordedPitch,
+            estPitchDeg = lerp(s0.estPitchDeg, s1.estPitchDeg, t),
+            estRollDeg = lerp(s0.estRollDeg, s1.estRollDeg, t)
         )
     }
 

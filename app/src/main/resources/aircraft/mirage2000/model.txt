@@ -1,0 +1,4 @@
+atlas atlas.jpg
+body body.f32
+nav -0.906 0.000 -0.288 0.906 0.000 -0.288 0.000 0.391 -1.368
+credit Mirage 2000 model: "Mirage2000" by manilov.ap . Source: https://sketchfab.com/3d-models/mirage2000-3efefc5b6230418eb5d39a4afcb95657

@@ -98,56 +98,56 @@ fun Phase6FlightStatisticsGrid(
         "No timestamps recorded"
     }
 
-    val distanceValue = String.format(Locale.US, "%.2f km", stats.trackDistanceKm)
-    val distanceDetail = String.format(Locale.US, "%.2f NM • CALCULATED", stats.trackDistanceNm)
+    val distanceValue = if (com.example.domain.geo.UnitDisplay.metric) String.format(Locale.US, "%.2f km", stats.trackDistanceKm) else String.format(Locale.US, "%.2f NM", stats.trackDistanceNm)
+    val distanceDetail = (if (com.example.domain.geo.UnitDisplay.metric) String.format(Locale.US, "%.2f NM", stats.trackDistanceNm) else String.format(Locale.US, "%.2f km", stats.trackDistanceKm)) + " • CALCULATED"
 
     val altValue = if (stats.minAltitudeMeters != null && stats.maxAltitudeMeters != null) {
-        String.format(Locale.US, "%.0f – %.0f m", stats.minAltitudeMeters, stats.maxAltitudeMeters)
+        if (com.example.domain.geo.UnitDisplay.metric) String.format(Locale.US, "%.0f – %.0f m", stats.minAltitudeMeters, stats.maxAltitudeMeters) else String.format(Locale.US, "%,d – %,d ft", (stats.minAltitudeMeters * 3.28084).toInt(), (stats.maxAltitudeMeters * 3.28084).toInt())
     } else {
         "Unavailable"
     }
     val altDetail = if (stats.minAltitudeMeters != null && stats.maxAltitudeMeters != null) {
-        String.format(
+        if (com.example.domain.geo.UnitDisplay.metric) String.format(
             Locale.US,
             "%,d – %,d ft • MEASURED",
             (stats.minAltitudeMeters * 3.28084).toInt(),
             (stats.maxAltitudeMeters * 3.28084).toInt()
-        )
+        ) else String.format(Locale.US, "%.0f – %.0f m • MEASURED", stats.minAltitudeMeters, stats.maxAltitudeMeters)
     } else {
         "No altitude recorded"
     }
 
     val maxSpeedValue = stats.maxSpeedKnots?.let {
-        String.format(Locale.US, "%.0f kts", it)
+        if (com.example.domain.geo.UnitDisplay.metric) String.format(Locale.US, "%.0f km/h", it * 1.852) else String.format(Locale.US, "%.0f kts", it)
     } ?: "Unavailable"
     val maxSpeedDetail = if (stats.maxSpeedKnots != null) {
-        String.format(Locale.US, "%.0f km/h • %s", stats.maxSpeedKnots * 1.852, stats.speedProvenance.badge)
+        (if (com.example.domain.geo.UnitDisplay.metric) String.format(Locale.US, "%.0f kts", stats.maxSpeedKnots) else String.format(Locale.US, "%.0f km/h", stats.maxSpeedKnots * 1.852)) + " • " + stats.speedProvenance.badge
     } else {
         "Insufficient timestamps"
     }
 
     val avgSpeedValue = stats.averageGroundSpeedKnots?.let {
-        String.format(Locale.US, "%.1f kts", it)
+        if (com.example.domain.geo.UnitDisplay.metric) String.format(Locale.US, "%.1f km/h", it * 1.852) else String.format(Locale.US, "%.1f kts", it)
     } ?: "Unavailable"
     val avgSpeedDetail = if (stats.averageGroundSpeedKnots != null) {
-        String.format(Locale.US, "%.1f km/h • %s", stats.averageGroundSpeedKnots * 1.852, stats.avgGroundSpeedProvenance.badge)
+        (if (com.example.domain.geo.UnitDisplay.metric) String.format(Locale.US, "%.1f kts", stats.averageGroundSpeedKnots) else String.format(Locale.US, "%.1f km/h", stats.averageGroundSpeedKnots * 1.852)) + " • " + stats.avgGroundSpeedProvenance.badge
     } else {
         "Requires valid coords + time"
     }
 
     val vsValue = when {
         stats.maxClimbRateFpm != null && stats.maxDescentRateFpm != null ->
-            String.format(Locale.US, "+%.0f / -%.0f", stats.maxClimbRateFpm, stats.maxDescentRateFpm)
+            if (com.example.domain.geo.UnitDisplay.metric) String.format(Locale.US, "+%.1f / -%.1f", stats.maxClimbRateFpm * 0.00508, stats.maxDescentRateFpm * 0.00508) else String.format(Locale.US, "+%.0f / -%.0f", stats.maxClimbRateFpm, stats.maxDescentRateFpm)
         stats.maxClimbRateFpm != null ->
-            String.format(Locale.US, "+%.0f fpm", stats.maxClimbRateFpm)
+            com.example.domain.geo.UnitDisplay.verticalSpeedFpm(stats.maxClimbRateFpm)
         stats.maxDescentRateFpm != null ->
-            String.format(Locale.US, "-%.0f fpm", stats.maxDescentRateFpm)
+            com.example.domain.geo.UnitDisplay.verticalSpeedFpm(-stats.maxDescentRateFpm)
         else -> "Unavailable"
     }
     val vsDetail = if (stats.maxClimbRateMps != null || stats.maxDescentRateMps != null) {
         val cMps = stats.maxClimbRateMps?.let { String.format(Locale.US, "+%.1f", it) } ?: "--"
         val dMps = stats.maxDescentRateMps?.let { String.format(Locale.US, "-%.1f", it) } ?: "--"
-        "fpm ($cMps / $dMps m/s) • ${stats.verticalRateProvenance.badge}"
+        (if (com.example.domain.geo.UnitDisplay.metric) "m/s (fpm ${stats.maxClimbRateFpm?.let { String.format(Locale.US, "+%.0f", it) } ?: "--"} / ${stats.maxDescentRateFpm?.let { String.format(Locale.US, "-%.0f", it) } ?: "--"})" else "fpm ($cMps / $dMps m/s)") + " • ${stats.verticalRateProvenance.badge}"
     } else {
         "Requires valid altitude + time"
     }
@@ -389,9 +389,9 @@ fun SynchronizedMultiChartCard(
                     }
                     Text(
                         text = if (selectedSeriesType == AnalysisSeriesType.ALTITUDE_VS_DISTANCE) {
-                            "Distance (km) vs Altitude (${selectedSeriesType.yAxisUnit}) • Tap/drag to sync 3D & Map"
+                            "Distance (km) vs Altitude (${com.example.domain.geo.UnitDisplay.altitudeUnit().let { u -> if (u == "ft") "ft MSL" else "m MSL" }}) • Tap/drag to sync 3D & Map"
                         } else {
-                            "Elapsed (${selectedSeriesType.xAxisUnit}) vs ${selectedSeriesType.yAxisUnit} • Synchronized cursor"
+                            "Elapsed (${selectedSeriesType.xAxisUnit}) vs ${when (selectedSeriesType) { AnalysisSeriesType.ALTITUDE_VS_TIME -> if (com.example.domain.geo.UnitDisplay.metric) "m MSL" else "ft MSL"; AnalysisSeriesType.SPEED_VS_TIME -> com.example.domain.geo.UnitDisplay.speedUnit(); AnalysisSeriesType.VERTICAL_SPEED_VS_TIME -> com.example.domain.geo.UnitDisplay.verticalSpeedUnit(); else -> selectedSeriesType.yAxisUnit }} • Synchronized cursor"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
@@ -763,9 +763,9 @@ fun SynchronizedMultiChartCard(
 fun formatSeriesValue(type: AnalysisSeriesType, value: Double): String {
     return when (type) {
         AnalysisSeriesType.ALTITUDE_VS_TIME,
-        AnalysisSeriesType.ALTITUDE_VS_DISTANCE -> String.format(Locale.US, "%.0f m", value)
-        AnalysisSeriesType.SPEED_VS_TIME -> String.format(Locale.US, "%.0f kt", value)
-        AnalysisSeriesType.VERTICAL_SPEED_VS_TIME -> String.format(Locale.US, "%+.0f fpm", value)
+        AnalysisSeriesType.ALTITUDE_VS_DISTANCE -> com.example.domain.geo.UnitDisplay.altitudeM(value)
+        AnalysisSeriesType.SPEED_VS_TIME -> com.example.domain.geo.UnitDisplay.speedKt(value)
+        AnalysisSeriesType.VERTICAL_SPEED_VS_TIME -> com.example.domain.geo.UnitDisplay.verticalSpeedFpm(value)
         AnalysisSeriesType.HEADING_VS_TIME -> String.format(Locale.US, "%03.0f°", ((value % 360.0) + 360.0) % 360.0)
     }
 }

@@ -1,0 +1,4 @@
+atlas atlas.jpg
+body body.f32
+nav -0.762 0.000 -0.210 0.762 0.000 -0.210 0.000 0.224 -0.997
+credit F-22 model: "Lockheed Martin F-22 Raptor" by andertan . Source: https://sketchfab.com/3d-models/lockheed-martin-f-22-raptor-7e7b3c372e374dda98e70208d09cfdcf
