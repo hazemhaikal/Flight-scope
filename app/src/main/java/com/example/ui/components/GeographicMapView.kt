@@ -755,9 +755,9 @@ private fun rebuildMapOverlays(
                 title = track.callsign
                 snippet = String.format(
                     Locale.US,
-                    "%.0f ft MSL • %.0f kts • HDG %03d°",
-                    liveSample.altitudeFeet,
-                    liveSample.tasKnots,
+                    "%s MSL • %s • HDG %03d°",
+                    com.example.domain.geo.UnitDisplay.altitudeFt(liveSample.altitudeFeet),
+                    com.example.domain.geo.UnitDisplay.speedKt(liveSample.tasKnots),
                     ((liveSample.headingDeg.toInt() % 360) + 360) % 360
                 )
                 rotation = -liveSample.headingDeg.toFloat()
@@ -771,7 +771,7 @@ private fun rebuildMapOverlays(
     // 4. GPX Synchronized Moving Cursor
     gpxCurrentPoint?.let { gp ->
         val eleText = gp.elevationMeters?.let {
-            String.format(Locale.US, "%.0f m (%.0f ft)", it, it * 3.28084)
+            com.example.domain.geo.UnitDisplay.altitudeM(it)
         } ?: "No recorded elevation"
         val cursorIcon = cachedIcons.getOrPut("diamond_${AvionicsGreen.toArgb()}_34") {
             createDiamondDrawable(context, AvionicsGreen.toArgb(), 34)

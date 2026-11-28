@@ -16,10 +16,17 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+        if (savedInstanceState == null) IncomingShare.handle(intent, contentResolver)
         setContent {
             FlightScopeTheme {
                 FlightScopeApp()
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        IncomingShare.handle(intent, contentResolver)
     }
 }

@@ -260,6 +260,8 @@ fun AircraftTelemetryPanel(
             }
 
             Spacer(Modifier.height(4.dp))
+            UnitCoordToggles()
+            Spacer(Modifier.height(4.dp))
 
             // Primary 4-column HUD strip (Altitude, Speed, Heading/Track, Coordinates) - always visible
             Row(
@@ -268,7 +270,7 @@ fun AircraftTelemetryPanel(
             ) {
                 CompactHudMetric(
                     label = "ALT MSL",
-                    value = String.format(Locale.US, "%,d ft", sample.altitudeFeet.toInt()),
+                    value = com.example.domain.geo.UnitDisplay.altitudeFt(sample.altitudeFeet),
                     valueColor = HudCyan,
                     modifier = Modifier.weight(1f)
                 )
@@ -277,7 +279,7 @@ fun AircraftTelemetryPanel(
                 val isSupersonic = (sample.recordedMach ?: 0.0) >= 1.0
                 CompactHudMetric(
                     label = if (hasRecTas) "TAS (MEAS)" else "GS (CALC)",
-                    value = String.format(Locale.US, "%.0f kt", primarySpeedKt),
+                    value = com.example.domain.geo.UnitDisplay.speedKt(primarySpeedKt),
                     valueColor = if (isSupersonic) AmberCaution else AvionicsGreen,
                     modifier = Modifier.weight(0.9f)
                 )
@@ -310,25 +312,25 @@ fun AircraftTelemetryPanel(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val aglText = sample.radarAltFeet?.let {
-                            String.format(Locale.US, "AGL %,d ft", it.toInt())
+                            "AGL ${com.example.domain.geo.UnitDisplay.altitudeFt(it)}"
                         } ?: "AGL N/A"
                         val machText = sample.recordedMach?.let {
                             String.format(Locale.US, "M %.2f", it)
                         } ?: "Mach N/A"
                         val iasText = sample.recordedIasKnots?.let {
-                            String.format(Locale.US, "%.0f KIAS", it)
+                            if (com.example.domain.geo.UnitDisplay.metric) (com.example.domain.geo.UnitDisplay.speedKt(it) + " IAS") else String.format(Locale.US, "%.0f KIAS", it)
                         } ?: "IAS N/A"
                         val tasSubText = sample.recordedTasKnots?.let {
-                            String.format(Locale.US, "TAS %.0f kt", it)
+                            "TAS ${com.example.domain.geo.UnitDisplay.speedKt(it)}"
                         } ?: "TAS N/A"
                         TelemetryCell(
                             label = "MACH / IAS / TAS",
                             value = "$machText  •  $iasText",
                             subValue = String.format(
                                 Locale.US,
-                                "%s  •  GS %.0f kt (CALC)  •  FL%03d  •  %s",
+                                "%s  •  GS %s (CALC)  •  FL%03d  •  %s",
                                 tasSubText,
-                                sample.groundSpeedKnots,
+                                com.example.domain.geo.UnitDisplay.speedKt(sample.groundSpeedKnots),
                                 sample.flightLevel,
                                 aglText
                             ),
@@ -340,7 +342,7 @@ fun AircraftTelemetryPanel(
                         } ?: "Fuel N/A"
                         TelemetryCell(
                             label = "DYNAMICS & PILOT",
-                            value = String.format(Locale.US, "%.1fG  •  VS %+.0f fpm", sample.gLoad, sample.verticalSpeedFpm),
+                            value = String.format(Locale.US, "%.1fG  •  VS %s", sample.gLoad, com.example.domain.geo.UnitDisplay.verticalSpeedFpm(sample.verticalSpeedFpm)),
                             subValue = "$fuelText  •  ${aircraft.pilotName}",
                             valueColor = if (sample.gLoad >= 5.5) BanditCrimson else TextPrimary,
                             modifier = Modifier.weight(1f)
@@ -650,18 +652,8 @@ fun cardinalDirection(deg: Double): String {
     return dirs[idx]
 }
 
-fun formatLatLonCompact(lat: Double, lon: Double): String {
-    val latHem = if (lat >= 0) "N" else "S"
-    val lonHem = if (lon >= 0) "E" else "W"
-    return String.format(
-        Locale.US,
-        "%.2f%s %.2f%s",
-        abs(lat),
-        latHem,
-        abs(lon),
-        lonHem
-    )
-}
+fun formatLatLonCompact(lat: Double, lon: Double): String =
+    com.example.domain.geo.CoordinateDisplay.format(lat, lon)
 
 @Composable
 fun GpxTelemetryPanel(
@@ -865,7 +857,7 @@ fun GpxTelemetryPanel(
                     CompactHudMetric(
                         label = "ELEV (MEASURED)",
                         value = point.elevationMeters?.let {
-                            String.format(Locale.US, "%.0f m (%d ft)", it, (it * 3.28084).toInt())
+                            com.example.domain.geo.UnitDisplay.altitudeM(it)
                         } ?: "N/A",
                         valueColor = if (point.elevationMeters != null) AvionicsGreen else TextSecondary,
                         modifier = Modifier.weight(1.05f)
@@ -892,7 +884,7 @@ fun GpxTelemetryPanel(
                     CompactHudMetric(
                         label = "GND SPD (CALC)",
                         value = point.calculatedGroundSpeedKnots?.let {
-                            String.format(Locale.US, "%.0f kt", it)
+                            com.example.domain.geo.UnitDisplay.speedKt(it)
                         } ?: "--",
                         valueColor = if (point.calculatedGroundSpeedKnots != null) AmberCaution else TextSecondary,
                         modifier = Modifier.weight(1f)

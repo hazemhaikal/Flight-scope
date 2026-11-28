@@ -1,0 +1,13 @@
+Third-party 3D models used by FlightScope. All are licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) and were modified for FlightScope (converted, rescaled, unneeded parts removed, rotors and propellers separated, textures repacked and downscaled).
+
+Mi-24: Duane's Mind, https://sketchfab.com/3d-models/mi-24-hind-004d68143e1a4df88e136dbc0a05f181
+AH-64D model: "AH-64D Apache Longbow" by ttfh3500 . Source: https://sketchfab.com/3d-models/ah-64d-apache-longbow-957b170a1c934a2ea9c03fae7df57946
+C-130 model: "PSX C-130 CARGO PLANE" by EZ-GAZI . Source: https://sketchfab.com/3d-models/psx-c-130-cargo-plane-6b0ec4f01d714e42b35e2a155d0906ed
+CH-47 model: "Helicopter Low Poly - Chinook CH-47" by Machine Meza (maurib98) . Source: https://sketchfab.com/3d-models/helicopter-low-poly-chinook-ch-47-72b5123bda964e9aa5343384734977e2
+F-16 model: "F-16 Fighter Jet" by iedalton . Source: https://sketchfab.com/3d-models/f-16-fighter-jet-d84491f443384ee488593cc6f0f0839e
+F-22 model: "Lockheed Martin F-22 Raptor" by andertan . Source: https://sketchfab.com/3d-models/lockheed-martin-f-22-raptor-7e7b3c372e374dda98e70208d09cfdcf
+Ka-52 model: "Lowpoly Ka-52" by SIpriv (S1Priv) . Source: https://sketchfab.com/3d-models/lowpoly-ka-52-1b47fb709d634ea987a3bb1a30c1507b
+Mirage 2000 model: "Mirage2000" by manilov.ap . Source: https://sketchfab.com/3d-models/mirage2000-3efefc5b6230418eb5d39a4afcb95657
+Rafale model: "Dassault Rafale" by andertan . Source: https://sketchfab.com/3d-models/dassault-rafale-fabb8472bc2e413282c80406b13ff1a7
+Su-27 model: "Sukhoi Su-27" by Rhine_Lab_Muelsyse . Source: https://sketchfab.com/3d-models/sukhoi-su-27-b5580567a2e747a1b7db47cfd8d8ecc7
+Change (FlightScope): livery re-textured (planar projection of a user-provided six-view reference image); geometry unchanged.

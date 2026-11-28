@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -78,6 +79,8 @@ import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.RadarGridLine
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.ExportFormat
+import com.example.ui.ExportRequest
 import java.util.Locale
 
 @Composable
@@ -93,8 +96,10 @@ fun AcmiLibraryScreen(
     onRemoveAssociation: (acmiId: String) -> Unit,
     onDismissStatus: () -> Unit,
     onClearParsingErrors: () -> Unit = {},
+    onRequestExport: (ExportRequest) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var exportTarget by remember { mutableStateOf<Triple<String, Boolean, String>?>(null) }
     var inspectedFlight by remember { mutableStateOf<FlightRecording?>(null) }
     var inspectedGpx by remember { mutableStateOf<GpxRecording?>(null) }
     var gpxToAssociate by remember { mutableStateOf<GpxRecording?>(null) }
@@ -129,7 +134,7 @@ fun AcmiLibraryScreen(
                             color = TextPrimary
                         )
                         Text(
-                            text = "Import Tacview ACMI 2.x (.acmi, .txt.acmi, .zip) and GPX (.gpx) tracks offline from Android storage.",
+                            text = "Import Tacview ACMI 2.x (.acmi, .txt.acmi, .zip) and GPX (.gpx), KML (.kml) or CSV (.csv) tracks offline from Android storage.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )
@@ -277,7 +282,7 @@ fun AcmiLibraryScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Import GPX", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Import GPS", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -365,6 +370,7 @@ fun AcmiLibraryScreen(
                         onLoadInViewport = { onSelectAndOpenFlight(recording.id) },
                         onInspectHeader = { inspectedFlight = recording },
                         onUnlinkGpx = { onRemoveAssociation(recording.id) },
+                        onExport = { exportTarget = Triple(recording.id, false, recording.title) },
                         onDeleteLocal = { onDeleteLocalFlight(recording.id) }
                     )
                 }
@@ -412,7 +418,7 @@ fun AcmiLibraryScreen(
                                 textAlign = TextAlign.Center
                             )
                             Text(
-                                text = "Import a .gpx (GPX 1.0 or 1.1) file to inspect GPS coordinates, elevation profile, and optionally link it with an ACMI flight.",
+                                text = "Import a .gpx, .kml or .csv track to inspect GPS coordinates, elevation profile, and optionally link it with an ACMI flight.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                                 textAlign = TextAlign.Center
@@ -435,7 +441,7 @@ fun AcmiLibraryScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("Import GPX")
+                                Text("Import Track")
                             }
                         }
                     }
@@ -452,6 +458,7 @@ fun AcmiLibraryScreen(
                         onOpenStandalone = { onSelectAndOpenGpx(gpx.id) },
                         onAssociateWithAcmi = { gpxToAssociate = gpx },
                         onInspectMetadata = { inspectedGpx = gpx },
+                        onExport = { exportTarget = Triple(gpx.id, true, gpx.title) },
                         onDeleteLocal = { onDeleteLocalGpx(gpx.id) }
                     )
                 }
@@ -459,6 +466,57 @@ fun AcmiLibraryScreen(
 
             item { Spacer(Modifier.height(16.dp)) }
         }
+    }
+
+    exportTarget?.let { (recId, isGpx, title) ->
+        val formats = if (isGpx) listOf(ExportFormat.CSV, ExportFormat.GPX) else listOf(ExportFormat.CSV)
+        AlertDialog(
+            onDismissRequest = { exportTarget = null },
+            containerColor = HudPanelElevated,
+            title = {
+                Text(
+                    text = "Export / share",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = HudCyan,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Choose a format, then pick where to save it (device storage, Drive, or another app that offers a save location). Missing values are left empty, not filled in.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    formats.forEach { format ->
+                        Button(
+                            onClick = {
+                                exportTarget = null
+                                onRequestExport(ExportRequest(recId, isGpx, format))
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = AvionicsSlate, contentColor = HudCyan),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("export_format_${format.extension}")
+                        ) {
+                            Text(format.label)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { exportTarget = null }) {
+                    Text("CANCEL", color = HudCyan)
+                }
+            }
+        )
     }
 
     inspectedFlight?.let { flight ->
@@ -760,6 +818,7 @@ private fun FlightRecordingCard(
     onLoadInViewport: () -> Unit,
     onInspectHeader: () -> Unit,
     onUnlinkGpx: () -> Unit,
+    onExport: () -> Unit,
     onDeleteLocal: () -> Unit
 ) {
     Surface(
@@ -922,6 +981,18 @@ private fun FlightRecordingCard(
                         )
                     }
                     IconButton(
+                        onClick = onExport,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("export_${recording.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Export recording",
+                            tint = TextSecondary
+                        )
+                    }
+                    IconButton(
                         onClick = onDeleteLocal,
                         modifier = Modifier
                             .size(48.dp)
@@ -948,6 +1019,7 @@ private fun GpxRecordingCard(
     onOpenStandalone: () -> Unit,
     onAssociateWithAcmi: () -> Unit,
     onInspectMetadata: () -> Unit,
+    onExport: () -> Unit,
     onDeleteLocal: () -> Unit
 ) {
     Surface(
@@ -1108,6 +1180,18 @@ private fun GpxRecordingCard(
                         Icon(
                             imageVector = Icons.Default.Description,
                             contentDescription = "Inspect GPX metadata",
+                            tint = TextSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = onExport,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("export_gpx_${gpx.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Export recording",
                             tint = TextSecondary
                         )
                     }

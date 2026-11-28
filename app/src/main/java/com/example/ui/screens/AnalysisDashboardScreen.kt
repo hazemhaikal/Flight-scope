@@ -105,6 +105,11 @@ fun AnalysisDashboardScreen(
     onSeekToTime: (Double) -> Unit,
     onJumpToEventIn3D: (Double, String) -> Unit,
     onSelectAnalysisSeriesType: (AnalysisSeriesType) -> Unit = {},
+    onToggleCustomChannel: (com.example.domain.analysis.ChartChannel) -> Unit = {},
+    onExportChartCsv: () -> Unit = {},
+    onSetMeasureA: (Int) -> Unit = {},
+    onSetMeasureB: (Int) -> Unit = {},
+    onSelectCustomXAxis: (com.example.domain.analysis.ChartXAxis) -> Unit = {},
     onZoomChart: (Float) -> Unit = {},
     onPanChartWindow: (Float) -> Unit = {},
     onResetChartZoom: () -> Unit = {},
@@ -213,6 +218,11 @@ fun AnalysisDashboardScreen(
             currentTimeSeconds = uiState.playback.currentTimeSeconds,
             onSeekToTime = onSeekToTime,
             onSelectAnalysisSeriesType = onSelectAnalysisSeriesType,
+            onToggleCustomChannel = onToggleCustomChannel,
+            onSelectCustomXAxis = onSelectCustomXAxis,
+            onExportChartCsv = onExportChartCsv,
+            onSetMeasureA = onSetMeasureA,
+            onSetMeasureB = onSetMeasureB,
             onZoomChart = onZoomChart,
             onPanChartWindow = onPanChartWindow,
             onResetChartZoom = onResetChartZoom,
@@ -343,6 +353,30 @@ fun AnalysisDashboardScreen(
                 }
 
                 item {
+                    com.example.ui.components.CustomChartCard(
+                        source = com.example.ui.chartSourceFor(uiState),
+                        selected = uiState.customChartChannels,
+                        xAxis = uiState.customChartXAxis,
+                        currentTimeSeconds = currentTime,
+                        onToggleChannel = onToggleCustomChannel,
+                        onSelectXAxis = onSelectCustomXAxis,
+                        onSeekToTime = onSeekToTime,
+                        onExportCsv = onExportChartCsv
+                    )
+                }
+                item {
+                    com.example.ui.components.MeasureCard(
+                        source = com.example.ui.chartSourceFor(uiState),
+                        indexA = uiState.measureIndexA,
+                        indexB = uiState.measureIndexB,
+                        currentTimeSeconds = currentTime,
+                        onSetA = onSetMeasureA,
+                        onSetB = onSetMeasureB,
+                        onSeekToTime = onSeekToTime
+                    )
+                }
+
+                item {
                     VerticalProfileCard(
                         profileSeries = bundle.verticalProfileSeries,
                         currentTimeSeconds = currentTime,
@@ -367,14 +401,14 @@ fun AnalysisDashboardScreen(
                     ) {
                         KpiStatCard(
                             label = "MAX ALTITUDE",
-                            value = String.format(Locale.US, "%,d ft", maxAlt.toInt()),
+                            value = com.example.domain.geo.UnitDisplay.altitudeFt(maxAlt),
                             detail = String.format(Locale.US, "FL%03d", (maxAlt / 100).toInt()),
                             accent = HudCyan,
                             modifier = Modifier.weight(1f)
                         )
                         KpiStatCard(
                             label = if (anyRecTas) "PEAK RECORDED TAS" else "MAX GROUND SPEED",
-                            value = String.format(Locale.US, "%.0f kts", maxSpeed),
+                            value = com.example.domain.geo.UnitDisplay.speedKt(maxSpeed),
                             detail = if (maxRecMach != null) {
                                 String.format(Locale.US, "Mach %.2f (MEAS)", maxRecMach)
                             } else {
@@ -397,7 +431,7 @@ fun AnalysisDashboardScreen(
                         )
                         KpiStatCard(
                             label = "SORTIE DISTANCE",
-                            value = String.format(Locale.US, "%.1f NM", totalNm),
+                            value = com.example.domain.geo.UnitDisplay.distanceNm(totalNm, 1),
                             detail = "${primaryTrack.callsign} Path",
                             accent = TextPrimary,
                             modifier = Modifier.weight(1f)
@@ -415,7 +449,7 @@ fun AnalysisDashboardScreen(
                     durationSeconds = flight.durationSeconds,
                     currentTimeSeconds = currentTime,
                     valueExtractor = { it.altitudeFeet },
-                    valueFormatter = { String.format(Locale.US, "%,d ft", it.toInt()) },
+                    valueFormatter = { com.example.domain.geo.UnitDisplay.altitudeFt(it) },
                     referenceThreshold = null,
                     referenceLabel = null,
                     onScrubTime = onSeekToTime,
@@ -441,7 +475,7 @@ fun AnalysisDashboardScreen(
                     durationSeconds = flight.durationSeconds,
                     currentTimeSeconds = currentTime,
                     valueExtractor = { it.recordedTasKnots ?: it.groundSpeedKnots },
-                    valueFormatter = { String.format(Locale.US, "%.0f kt", it) },
+                    valueFormatter = { com.example.domain.geo.UnitDisplay.speedKt(it) },
                     referenceThreshold = null,
                     referenceLabel = null,
                     onScrubTime = onSeekToTime,
@@ -1229,6 +1263,11 @@ private fun GpxAnalysisDashboard(
     currentTimeSeconds: Double,
     onSeekToTime: (Double) -> Unit,
     onSelectAnalysisSeriesType: (AnalysisSeriesType) -> Unit,
+    onToggleCustomChannel: (com.example.domain.analysis.ChartChannel) -> Unit,
+    onSelectCustomXAxis: (com.example.domain.analysis.ChartXAxis) -> Unit,
+    onExportChartCsv: () -> Unit,
+    onSetMeasureA: (Int) -> Unit,
+    onSetMeasureB: (Int) -> Unit,
     onZoomChart: (Float) -> Unit,
     onPanChartWindow: (Float) -> Unit,
     onResetChartZoom: () -> Unit,
@@ -1293,6 +1332,29 @@ private fun GpxAnalysisDashboard(
                     )
                 }
                 item {
+                    com.example.ui.components.CustomChartCard(
+                        source = com.example.ui.chartSourceFor(uiState),
+                        selected = uiState.customChartChannels,
+                        xAxis = uiState.customChartXAxis,
+                        currentTimeSeconds = currentTimeSeconds,
+                        onToggleChannel = onToggleCustomChannel,
+                        onSelectXAxis = onSelectCustomXAxis,
+                        onSeekToTime = onSeekToTime,
+                        onExportCsv = onExportChartCsv
+                    )
+                }
+                item {
+                    com.example.ui.components.MeasureCard(
+                        source = com.example.ui.chartSourceFor(uiState),
+                        indexA = uiState.measureIndexA,
+                        indexB = uiState.measureIndexB,
+                        currentTimeSeconds = currentTimeSeconds,
+                        onSetA = onSetMeasureA,
+                        onSetB = onSetMeasureB,
+                        onSeekToTime = onSeekToTime
+                    )
+                }
+                item {
                     VerticalProfileCard(
                         profileSeries = bundle.verticalProfileSeries,
                         currentTimeSeconds = currentTimeSeconds,
@@ -1304,14 +1366,14 @@ private fun GpxAnalysisDashboard(
             if (track != null) {
                 item {
                     val maxEleText = track.maxElevationMeters?.let {
-                        String.format(Locale.US, "%.0f m", it)
+                        if (com.example.domain.geo.UnitDisplay.metric) String.format(Locale.US, "%.0f m", it) else String.format(Locale.US, "%,d ft", (it * 3.28084).toInt())
                     } ?: "N/A"
                     val maxEleDetail = track.maxElevationMeters?.let {
-                        String.format(Locale.US, "%,d ft MSL (Measured)", (it * 3.28084).toInt())
+                        if (com.example.domain.geo.UnitDisplay.metric) String.format(Locale.US, "%,d ft MSL (Measured)", (it * 3.28084).toInt()) else String.format(Locale.US, "%.0f m MSL (Measured)", it)
                     } ?: "No <ele> recorded"
 
                     val peakSpeedText = track.maxCalculatedSpeedKnots?.let {
-                        String.format(Locale.US, "%.0f kt", it)
+                        com.example.domain.geo.UnitDisplay.speedKt(it)
                     } ?: "--"
                     val peakSpeedDetail = if (track.maxCalculatedSpeedKnots != null) {
                         "Derived from GPS timestamps"
@@ -1345,13 +1407,8 @@ private fun GpxAnalysisDashboard(
                         ) {
                             KpiStatCard(
                                 label = "${track.kind.label} DISTANCE (CALC)",
-                                value = String.format(Locale.US, "%.2f km", track.totalDistanceKm),
-                                detail = String.format(
-                                    Locale.US,
-                                    "%.2f NM • File total %.2f km",
-                                    track.totalDistanceKm * 0.539957,
-                                    gpx.totalDistanceAllTracksKm
-                                ),
+                                value = com.example.domain.geo.UnitDisplay.distanceKm(track.totalDistanceKm),
+                                detail = "File total " + com.example.domain.geo.UnitDisplay.distanceKm(gpx.totalDistanceAllTracksKm),
                                 accent = HudCyan,
                                 modifier = Modifier.weight(1f)
                             )
@@ -1511,7 +1568,7 @@ private fun GpxElevationProfileCard(
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
-                            text = String.format(Locale.US, "%.0f m (%d ft)", eleM, (eleM * 3.28084).toInt()),
+                            text = com.example.domain.geo.UnitDisplay.altitudeM(eleM),
                             style = MaterialTheme.typography.labelMedium,
                             color = AvionicsGreen,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)

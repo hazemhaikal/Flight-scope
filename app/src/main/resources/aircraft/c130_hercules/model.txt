@@ -1,0 +1,8 @@
+atlas atlas.jpg
+body body.f32
+rotor rotor0.f32 -0.46745 -0.16131 0.53207 0.0000 0.0000 -1.0000 22.000
+rotor rotor1.f32 -0.97233 -0.16131 0.53207 0.0000 0.0000 -1.0000 22.000
+rotor rotor2.f32 0.46745 -0.16131 0.53207 0.0000 0.0000 -1.0000 22.000
+rotor rotor3.f32 0.97233 -0.16131 0.53207 0.0000 0.0000 -1.0000 22.000
+nav -1.689 0.000 -0.244 1.689 0.000 -0.244 0.000 0.456 -1.159
+credit C-130 model: "PSX C-130 CARGO PLANE" by EZ-GAZI . Source: https://sketchfab.com/3d-models/psx-c-130-cargo-plane-6b0ec4f01d714e42b35e2a155d0906ed Livery re-textured for FlightScope (Egyptian Air Force desert camouflage) from a user-provided reference image.

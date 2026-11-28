@@ -161,8 +161,8 @@ class Phase5MapRobolectricTest {
             composeRule.onNodeWithTag("map_follow_cursor_button").assertIsDisplayed()
             composeRule.onNodeWithTag("map_reset_north_button").assertIsDisplayed()
             composeRule.onNodeWithTag("map_telemetry_strip").assertIsDisplayed()
-            composeRule.onNodeWithText("47.45000°, 8.55000°", substring = true).assertIsDisplayed()
-            composeRule.onNodeWithText("1500 m", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithText("47°27'00.0\"N 8°33'00.0\"E", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithText("4,921 ft", substring = true).assertIsDisplayed()
 
             // On-map Satellite <-> Topographical quick toggle switches osmdroid tile layer & attribution cleanly during playback
             composeRule.onNodeWithTag("map_sat_topo_toggle").assertIsDisplayed()
@@ -193,13 +193,13 @@ class Phase5MapRobolectricTest {
             // Synchronized timeline step updates cursor telemetry (+10s -> 1750 m altitude)
             composeRule.onNodeWithTag("timeline_forward_button").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("1750 m", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithText("5,741 ft", substring = true).assertIsDisplayed()
 
             // Flip quickly to Topographical while cursor is advanced during playback
             composeRule.onNodeWithTag("map_toggle_topographical").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("OpenTopoMap", substring = true).assertIsDisplayed()
-            composeRule.onNodeWithText("1750 m", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithText("5,741 ft", substring = true).assertIsDisplayed()
 
             // Multi-track selectors work on Map tab (switch GPX track/route chip)
             composeRule.onNodeWithTag("map_gpx_track_chip_1").performClick()

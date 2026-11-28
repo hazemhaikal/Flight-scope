@@ -57,19 +57,19 @@ object AircraftMesh {
 
     // Backwards-compatible default accessors
     val bodyFloatBuffer: FloatBuffer
-        get() = getMesh(AircraftShape.F16_VIPER).bodyFloatBuffer
+        get() = getMesh(AircraftShape.STEALTH_GENERIC).bodyFloatBuffer
 
     val bodyVertexCount: Int
-        get() = getMesh(AircraftShape.F16_VIPER).bodyVertexCount
+        get() = getMesh(AircraftShape.STEALTH_GENERIC).bodyVertexCount
 
     val canopyFloatBuffer: FloatBuffer
-        get() = getMesh(AircraftShape.F16_VIPER).accentFloatBuffer
+        get() = getMesh(AircraftShape.STEALTH_GENERIC).accentFloatBuffer
 
     val canopyVertexCount: Int
-        get() = getMesh(AircraftShape.F16_VIPER).accentVertexCount
+        get() = getMesh(AircraftShape.STEALTH_GENERIC).accentVertexCount
 
     val accentVertexCount: Int
-        get() = getMesh(AircraftShape.F16_VIPER).accentVertexCount
+        get() = getMesh(AircraftShape.STEALTH_GENERIC).accentVertexCount
 
     private fun buildShapeMesh(shape: AircraftShape): ShapeMeshBuffer {
         val body = ArrayList<Float>(2400)
@@ -78,7 +78,13 @@ object AircraftMesh {
         val wingSpanHalf: Float
         val navLights: FloatArray
 
-        when (shape) {
+        val tm0 = TexturedAircraftModel.forShape(shape)
+        if (tm0 != null && shape != AircraftShape.MI24_HIND) {
+            // Textured CC BY model: body buffer carries the rest-pose silhouette (shadow, ground clearance).
+            tm0.silhouetteFloats().forEach { body.add(it) }
+            wingSpanHalf = maxOf(tm0.navLightOffsets[3], 0.44f)
+            navLights = tm0.navLightOffsets
+        } else when (shape) {
             AircraftShape.F16_VIPER -> {
                 buildF16Viper(body, accent, burner)
                 wingSpanHalf = 1.04f
@@ -96,6 +102,17 @@ object AircraftMesh {
                     1.12f, -0.01f, -0.28f,
                     0.38f, 0.38f, -0.96f
                 )
+            }
+            AircraftShape.SU27_SUKHOI -> {
+                // Procedural fallback only if the packaged Su-27 resources fail to load.
+                buildSu27Flanker(body, accent, burner)
+                wingSpanHalf = 1.16f
+                navLights = floatArrayOf(-1.16f, -0.02f, -0.30f, 1.16f, -0.02f, -0.30f, 0.28f, 0.44f, -1.02f)
+            }
+            AircraftShape.STEALTH_GENERIC -> {
+                buildF22Raptor(body, accent, burner)
+                wingSpanHalf = 1.12f
+                navLights = floatArrayOf(-1.12f, -0.01f, -0.28f, 1.12f, -0.01f, -0.28f, 0.38f, 0.38f, -0.96f)
             }
             AircraftShape.SU27_FLANKER -> {
                 buildSu27Flanker(body, accent, burner)
@@ -132,6 +149,54 @@ object AircraftMesh {
                     0.46f, -0.06f, 0.04f,
                     0.0f, 0.34f, -1.22f
                 )
+            }
+            AircraftShape.MI24_HIND -> {
+                val tm = TexturedAircraftModel.forShape(AircraftShape.MI24_HIND)
+                if (tm != null) {
+                    // Textured CC BY model: body buffer carries the rest-pose silhouette (shadow, ground clearance).
+                    tm.silhouetteFloats().forEach { body.add(it) }
+                    wingSpanHalf = 0.44f
+                    navLights = tm.navLightOffsets
+                } else {
+                    buildMi24Hind(body, accent, burner)
+                    wingSpanHalf = 0.70f
+                    navLights = floatArrayOf(-0.44f, -0.08f, -0.05f, 0.44f, -0.08f, -0.05f, 0.0f, 0.52f, -1.26f)
+                }
+            }
+            AircraftShape.AH64_APACHE -> {
+                buildAh64Apache(body, accent, burner)
+                wingSpanHalf = 0.55f
+                navLights = floatArrayOf(-0.35f, -0.04f, -0.05f, 0.35f, -0.04f, -0.05f, 0.0f, 0.50f, -1.26f)
+            }
+            AircraftShape.CH47_CHINOOK -> {
+                buildCh47Chinook(body, accent, burner)
+                wingSpanHalf = 0.80f
+                navLights = floatArrayOf(-0.36f, -0.20f, 0.45f, 0.36f, -0.20f, 0.45f, 0.0f, 0.64f, -1.15f)
+            }
+            AircraftShape.KA52_ALLIGATOR -> {
+                buildKa52Alligator(body, accent, burner)
+                wingSpanHalf = 0.80f
+                navLights = floatArrayOf(-0.56f, -0.04f, -0.02f, 0.56f, -0.04f, -0.02f, 0.0f, 0.46f, -1.12f)
+            }
+            AircraftShape.RAFALE -> {
+                buildRafale(body, accent, burner)
+                wingSpanHalf = 1.02f
+                navLights = floatArrayOf(-1.02f, -0.02f, -0.62f, 1.02f, -0.02f, -0.62f, 0.0f, 0.58f, -1.36f)
+            }
+            AircraftShape.MIRAGE2000 -> {
+                buildMirage2000(body, accent, burner)
+                wingSpanHalf = 0.93f
+                navLights = floatArrayOf(-0.93f, -0.03f, -0.62f, 0.93f, -0.03f, -0.62f, 0.0f, 0.60f, -1.38f)
+            }
+            AircraftShape.C130_HERCULES -> {
+                buildC130(body, accent, burner)
+                wingSpanHalf = 1.63f
+                navLights = floatArrayOf(-1.63f, 0.21f, -0.05f, 1.63f, 0.21f, -0.05f, 0.0f, 0.62f, -1.22f)
+            }
+            AircraftShape.CASA_C295 -> {
+                buildC295(body, accent, burner)
+                wingSpanHalf = 1.27f
+                navLights = floatArrayOf(-1.27f, 0.19f, -0.05f, 1.27f, 0.19f, -0.05f, 0.0f, 0.66f, -1.24f)
             }
         }
         val bodyArr = body.toFloatArray()
@@ -886,9 +951,319 @@ object AircraftMesh {
         )
     }
 
+    // ---------------------------------------------------------------------------------------
+    // Named rotorcraft. All geometry is original procedural code authored for this app (no
+    // third-party meshes, no licensed assets). Proportions follow the published dimensions:
+    //   Mi-24: fuselage 17.5 m, main rotor 17.3 m (5 blades), tail rotor 3.9 m (3), wing 6.5 m
+    //   AH-64: length 17.73 m, rotor 14.63 m (4), stub-wing width 5.23 m
+    //   CH-47: fuselage 15.6 m, rotor 18.29 m (3 each, tandem)
+    //   Ka-52: airframe 14.2 m, coaxial rotors 14.5 m (3 each), wing 7.3 m
+    // One mesh unit is about 7.6 m (Mi-24), 7.7 m (AH-64), 6.9 m (CH-47) and 6.6 m (Ka-52),
+    // which sets the rotor radius and wing half-span used below. Shapes are simplified.
+    // ---------------------------------------------------------------------------------------
+
+    /** Radial rotor of [blades] flat blades around (cx, cy, cz), first blade at [phaseDeg]. */
+    private fun addRotor(out: MutableList<Float>, cx: Float, cy: Float, cz: Float, radius: Float, blades: Int, phaseDeg: Float, halfW: Float) {
+        for (b in 0 until blades) {
+            val th = Math.toRadians((phaseDeg + 360.0 * b / blades))
+            val dx = sin(th).toFloat(); val dz = cos(th).toFloat()
+            val px = dz; val pz = -dx // perpendicular in the rotor plane
+            val tipW = halfW * 0.7f
+            addQuadDoubleSided(
+                out,
+                floatArrayOf(cx + px * halfW, cy, cz + pz * halfW),
+                floatArrayOf(cx + dx * radius + px * tipW, cy, cz + dz * radius + pz * tipW),
+                floatArrayOf(cx + dx * radius - px * tipW, cy, cz + dz * radius - pz * tipW),
+                floatArrayOf(cx - px * halfW, cy, cz - pz * halfW)
+            )
+        }
+    }
+
+    /** Tail rotor in a vertical plane at x = [x], blades turning about the X axis. */
+    private fun addTailRotor(out: MutableList<Float>, x: Float, y: Float, z: Float, radius: Float, blades: Int, halfW: Float) {
+        for (b in 0 until blades) {
+            val th = Math.toRadians(90.0 + 360.0 * b / blades)
+            val dy = sin(th).toFloat(); val dz = cos(th).toFloat()
+            addQuadDoubleSided(
+                out,
+                floatArrayOf(x, y + dz * halfW, z - dy * halfW),
+                floatArrayOf(x, y + dy * radius + dz * halfW * 0.7f, z + dz * radius - dy * halfW * 0.7f),
+                floatArrayOf(x, y + dy * radius - dz * halfW * 0.7f, z + dz * radius + dy * halfW * 0.7f),
+                floatArrayOf(x, y - dz * halfW, z + dy * halfW)
+            )
+        }
+    }
+
+    /** Wheel stub: a short box standing for a tyre on a gear leg. */
+    private fun addWheel(out: MutableList<Float>, x: Float, z: Float, yBot: Float, yTop: Float, halfX: Float = 0.022f, halfZ: Float = 0.05f) {
+        addSymmetricBoxAtX(out, centerX = x, zFront = z + halfZ, zBack = z - halfZ, xHalf = halfX, yTop = yTop, yBot = yBot)
+    }
+
+    /** Mi-24 Hind: stepped tandem cockpits, big cabin, twin engines over cabin, stub wings with anhedral, 5-blade rotor. */
+    private fun buildMi24Hind(body: MutableList<Float>, canopy: MutableList<Float>, burner: MutableList<Float>) {
+        // nose and forward fuselage (gunner station low in the nose, pilot higher behind)
+        addOctagonalSection(canopy, 1.06f, 0.02f, 0.02f, 0.02f, -0.07f, 0.88f, 0.10f, 0.09f, 0.09f, -0.06f)
+        addOctagonalSection(body, 0.88f, 0.10f, 0.09f, 0.09f, -0.06f, 0.50f, 0.17f, 0.15f, 0.13f, -0.04f)
+        addOctagonalSection(body, 0.50f, 0.17f, 0.15f, 0.13f, -0.04f, 0.18f, 0.25f, 0.27f, 0.19f, 0.0f)
+        addOctagonalSection(body, 0.18f, 0.25f, 0.27f, 0.19f, 0.0f, -0.32f, 0.24f, 0.26f, 0.17f, 0.01f)
+        // tail boom, upswept
+        addOctagonalSection(body, -0.32f, 0.15f, 0.16f, 0.12f, 0.03f, -1.00f, 0.07f, 0.09f, 0.07f, 0.12f)
+        addOctagonalSection(body, -1.00f, 0.07f, 0.09f, 0.07f, 0.12f, -1.26f, 0.04f, 0.06f, 0.05f, 0.16f)
+        // twin engines side by side on top of the cabin, with intakes and exhausts
+        for (side in intArrayOf(-1, 1)) {
+            addSymmetricBoxAtX(body, side * 0.115f, 0.46f, -0.26f, 0.085f, 0.43f, 0.24f)
+            addSymmetricBoxAtX(body, side * 0.115f, -0.26f, -0.38f, 0.045f, 0.38f, 0.30f)
+        }
+        // stepped canopies
+        addBubbleCanopy(canopy, 1.00f, 0.90f, 0.80f, 0.01f, 0.13f, 0.10f)
+        addBubbleCanopy(canopy, 0.78f, 0.64f, 0.46f, 0.12f, 0.31f, 0.14f)
+        // cabin side windows (small dark panels)
+        for (side in intArrayOf(-1, 1)) {
+            addQuadDoubleSided(
+                canopy,
+                floatArrayOf(side * 0.245f, 0.14f, 0.12f), floatArrayOf(side * 0.245f, 0.14f, -0.12f),
+                floatArrayOf(side * 0.245f, 0.04f, -0.12f), floatArrayOf(side * 0.245f, 0.04f, 0.12f)
+            )
+        }
+        // stub wings with anhedral and weapon pylons
+        addWingPair(body, 0.14f, -0.16f, 0.06f, -0.14f, 0.22f, 0.43f, -0.06f, -0.13f, 0.03f)
+        for (side in intArrayOf(-1, 1)) {
+            addMissileAt(body, side * 0.30f, -0.12f, 0.20f, -0.18f, 0.030f)
+            addMissileAt(body, side * 0.42f, -0.15f, 0.12f, -0.14f, 0.030f)
+        }
+        // retractable tricycle gear shown extended: twin nose wheels, main wheels on struts
+        addWheel(body, -0.025f, 0.58f, -0.28f, -0.20f); addWheel(body, 0.025f, 0.58f, -0.28f, -0.20f)
+        for (side in intArrayOf(-1, 1)) addWheel(body, side * 0.24f, -0.02f, -0.30f, -0.14f, 0.03f, 0.06f)
+        // tail fin and stabiliser
+        addFin(body, 0f, 0f, -0.98f, -1.26f, -1.16f, -1.30f, 0.14f, 0.52f, 0.02f)
+        addWingPair(body, -1.10f, -1.26f, -1.14f, -1.26f, 0.03f, 0.30f, 0.14f, 0.14f, 0.015f)
+        // mast and rotor head
+        addOctagonalSection(body, 0.10f, 0.07f, 0.12f, 0.02f, 0.46f, -0.06f, 0.07f, 0.12f, 0.02f, 0.46f)
+        // 5 blade main rotor (r = 1.14), 3 blade tail rotor on the starboard side
+        addRotor(burner, 0f, 0.58f, 0.02f, 1.14f, 5, 0f, 0.05f)
+        addTailRotor(burner, 0.08f, 0.40f, -1.26f, 0.26f, 3, 0.03f)
+    }
+
+    /** AH-64 Apache: narrow tandem cockpit, chin sensor turret, side engine nacelles, stub wings, low stabilator, tailwheel. */
+    private fun buildAh64Apache(body: MutableList<Float>, canopy: MutableList<Float>, burner: MutableList<Float>) {
+        addOctagonalSection(canopy, 1.04f, 0.02f, 0.02f, 0.02f, -0.06f, 0.88f, 0.09f, 0.08f, 0.08f, -0.06f)
+        addOctagonalSection(body, 0.88f, 0.09f, 0.08f, 0.08f, -0.06f, 0.48f, 0.13f, 0.13f, 0.11f, -0.04f)
+        addOctagonalSection(body, 0.48f, 0.13f, 0.13f, 0.11f, -0.04f, -0.20f, 0.17f, 0.19f, 0.14f, 0.0f)
+        addOctagonalSection(body, -0.20f, 0.17f, 0.19f, 0.14f, 0.0f, -0.50f, 0.11f, 0.12f, 0.10f, 0.06f)
+        addOctagonalSection(body, -0.50f, 0.11f, 0.12f, 0.10f, 0.06f, -1.26f, 0.04f, 0.05f, 0.04f, 0.14f)
+        // chin turret with sensor head and 30 mm gun
+        addSymmetricBox(body, 0.98f, 0.80f, 0.07f, 0.09f, -0.03f, -0.13f, -0.12f)
+        addSymmetricBoxAtX(body, 0.0f, 0.88f, 0.60f, 0.012f, -0.13f, -0.16f)
+        // engine nacelles on both sides of the upper fuselage
+        for (side in intArrayOf(-1, 1)) {
+            addSymmetricBoxAtX(body, side * 0.205f, 0.34f, -0.46f, 0.075f, 0.29f, 0.10f)
+            addSymmetricBoxAtX(body, side * 0.205f, -0.46f, -0.56f, 0.040f, 0.24f, 0.15f)
+        }
+        // tandem cockpit: gunner in front (low), pilot behind (high)
+        addBubbleCanopy(canopy, 0.88f, 0.74f, 0.58f, 0.05f, 0.17f, 0.095f)
+        addBubbleCanopy(canopy, 0.54f, 0.38f, 0.18f, 0.12f, 0.30f, 0.11f)
+        // stub wings and weapons (2 Hellfire + 1 rocket pod per side)
+        addWingPair(body, 0.06f, -0.20f, 0.0f, -0.18f, 0.19f, 0.34f, 0.0f, -0.03f, 0.028f)
+        for (side in intArrayOf(-1, 1)) {
+            addMissileAt(body, side * 0.25f, -0.07f, 0.14f, -0.14f, 0.028f)
+            addMissileAt(body, side * 0.32f, -0.09f, 0.12f, -0.14f, 0.045f)
+        }
+        // gear: two main wheels forward, tail wheel at the rear
+        for (side in intArrayOf(-1, 1)) addWheel(body, side * 0.19f, 0.10f, -0.24f, -0.10f, 0.025f, 0.06f)
+        addWheel(body, 0f, -0.98f, -0.14f, -0.02f, 0.015f, 0.035f)
+        // vertical fin, tail rotor on port side, low-set stabilator
+        addFin(body, 0f, 0f, -0.92f, -1.26f, -1.14f, -1.30f, 0.12f, 0.50f, 0.02f)
+        addWingPair(body, -1.02f, -1.18f, -1.04f, -1.20f, 0.04f, 0.31f, 0.06f, 0.06f, 0.016f)
+        addOctagonalSection(body, 0.04f, 0.06f, 0.10f, 0.02f, 0.34f, -0.10f, 0.06f, 0.10f, 0.02f, 0.34f)
+        // 4 blade main rotor (r = 0.95), 4 blade tail rotor (x4 crossed)
+        addRotor(burner, 0f, 0.46f, -0.02f, 0.95f, 4, 45f, 0.045f)
+        addTailRotor(burner, -0.07f, 0.34f, -1.27f, 0.18f, 4, 0.025f)
+    }
+
+    /** CH-47 Chinook: long boxy fuselage, two tandem pylons and rotors, sponsons, four wheels, rear ramp. */
+    private fun buildCh47Chinook(body: MutableList<Float>, canopy: MutableList<Float>, burner: MutableList<Float>) {
+        addOctagonalSection(body, 1.10f, 0.10f, 0.10f, 0.10f, 0.0f, 0.90f, 0.24f, 0.22f, 0.20f, 0.0f)
+        addOctagonalSection(body, 0.90f, 0.24f, 0.22f, 0.20f, 0.0f, 0.70f, 0.30f, 0.27f, 0.22f, 0.0f)
+        addOctagonalSection(body, 0.70f, 0.30f, 0.27f, 0.22f, 0.0f, -0.80f, 0.30f, 0.27f, 0.22f, 0.0f)
+        addOctagonalSection(body, -0.80f, 0.30f, 0.27f, 0.22f, 0.0f, -1.15f, 0.20f, 0.18f, 0.06f, 0.10f)
+        // forward pylon / transmission fairing and tall rear pylon
+        addSymmetricBox(body, 0.78f, 0.38f, 0.10f, 0.12f, 0.36f, 0.20f, 0.24f)
+        addSymmetricBox(body, -0.78f, -1.14f, 0.12f, 0.10f, 0.66f, 0.12f, 0.14f)
+        // cockpit windscreens
+        addBubbleCanopy(canopy, 1.04f, 0.94f, 0.80f, 0.10f, 0.22f, 0.20f)
+        // side windows of the cabin
+        for (side in intArrayOf(-1, 1)) {
+            addQuadDoubleSided(
+                canopy,
+                floatArrayOf(side * 0.305f, 0.12f, 0.50f), floatArrayOf(side * 0.305f, 0.12f, 0.30f),
+                floatArrayOf(side * 0.305f, 0.02f, 0.30f), floatArrayOf(side * 0.305f, 0.02f, 0.50f)
+            )
+        }
+        // fuel sponsons and wheels (four-wheel layout)
+        for (side in intArrayOf(-1, 1)) {
+            addSymmetricBoxAtX(body, side * 0.33f, 0.50f, -0.20f, 0.07f, -0.04f, -0.22f)
+            addWheel(body, side * 0.33f, 0.42f, -0.34f, -0.22f, 0.03f, 0.07f)
+            addWheel(body, side * 0.30f, -0.72f, -0.34f, -0.18f, 0.03f, 0.07f)
+        }
+        // engine pods beside the rear pylon
+        for (side in intArrayOf(-1, 1)) addSymmetricBoxAtX(body, side * 0.12f, -0.62f, -1.02f, 0.08f, 0.50f, 0.36f)
+        // tandem rotors: 3 blades each, front lower, rear higher, discs overlap (r = 1.32)
+        addOctagonalSection(body, 0.60f, 0.045f, 0.05f, 0.01f, 0.40f, 0.56f, 0.045f, 0.05f, 0.01f, 0.40f)
+        addRotor(burner, 0f, 0.43f, 0.58f, 1.32f, 3, 0f, 0.06f)
+        addRotor(burner, 0f, 0.70f, -1.04f, 1.32f, 3, 60f, 0.06f)
+    }
+
+    /** Ka-52 Alligator: wide side-by-side cockpit, coaxial rotors, short stub wings, twin endplate tail, no tail rotor. */
+    private fun buildKa52Alligator(body: MutableList<Float>, canopy: MutableList<Float>, burner: MutableList<Float>) {
+        addOctagonalSection(canopy, 1.04f, 0.02f, 0.02f, 0.02f, -0.02f, 0.82f, 0.14f, 0.13f, 0.12f, -0.02f)
+        addOctagonalSection(body, 0.82f, 0.14f, 0.13f, 0.12f, -0.02f, 0.40f, 0.23f, 0.22f, 0.17f, 0.0f)
+        addOctagonalSection(body, 0.40f, 0.23f, 0.22f, 0.17f, 0.0f, -0.10f, 0.25f, 0.25f, 0.19f, 0.02f)
+        addOctagonalSection(body, -0.10f, 0.25f, 0.25f, 0.19f, 0.02f, -0.40f, 0.17f, 0.18f, 0.14f, 0.04f)
+        addOctagonalSection(body, -0.40f, 0.17f, 0.18f, 0.14f, 0.04f, -1.10f, 0.05f, 0.06f, 0.05f, 0.09f)
+        // wide canopy for two pilots side by side
+        addBubbleCanopy(canopy, 0.80f, 0.56f, 0.20f, 0.10f, 0.33f, 0.22f)
+        // engine cowling and exhausts
+        addSymmetricBox(body, 0.16f, -0.38f, 0.17f, 0.15f, 0.38f, 0.22f, 0.24f)
+        // short stub wings with pylons
+        addWingPair(body, 0.12f, -0.14f, 0.02f, -0.14f, 0.22f, 0.55f, -0.03f, -0.05f, 0.03f)
+        for (side in intArrayOf(-1, 1)) {
+            addMissileAt(body, side * 0.32f, -0.09f, 0.20f, -0.14f, 0.030f)
+            addMissileAt(body, side * 0.47f, -0.10f, 0.14f, -0.12f, 0.040f)
+        }
+        // tricycle gear
+        addWheel(body, 0f, 0.62f, -0.30f, -0.18f, 0.025f, 0.05f)
+        for (side in intArrayOf(-1, 1)) addWheel(body, side * 0.23f, -0.04f, -0.30f, -0.16f, 0.03f, 0.06f)
+        // tail: central fin plus stabiliser with endplate fins
+        addFin(body, 0f, 0f, -0.88f, -1.10f, -1.02f, -1.14f, 0.10f, 0.44f, 0.02f)
+        addWingPair(body, -0.98f, -1.12f, -1.00f, -1.14f, 0.04f, 0.32f, 0.10f, 0.10f, 0.016f)
+        for (side in intArrayOf(-1, 1)) addFin(body, side * 0.32f, side * 0.32f, -0.98f, -1.12f, -1.02f, -1.14f, 0.00f, 0.26f, 0.014f)
+        // coaxial rotor masts and two counter-rotating 3 blade rotors (r = 1.10)
+        addOctagonalSection(body, 0.04f, 0.06f, 0.12f, 0.02f, 0.40f, -0.06f, 0.06f, 0.12f, 0.02f, 0.40f)
+        addRotor(burner, 0f, 0.50f, -0.01f, 1.10f, 3, 0f, 0.055f)
+        addRotor(burner, 0f, 0.60f, -0.01f, 1.10f, 3, 60f, 0.055f)
+    }
+
     /**
      * Adds an 8-faceted octagonal fuselage ring between z0 and z1.
      */
+    /** Dassault Rafale: canard-delta, twin engines side by side in the rear fuselage, side intakes, single fin. */
+    private fun buildRafale(body: MutableList<Float>, canopy: MutableList<Float>, burner: MutableList<Float>) {
+        addOctagonalSection(canopy, 1.50f, 0.001f, 0.001f, 0.001f, -0.01f, 1.16f, 0.07f, 0.06f, 0.06f, 0.0f)
+        addOctagonalSection(body, 1.16f, 0.07f, 0.06f, 0.06f, 0.0f, 0.50f, 0.15f, 0.13f, 0.11f, 0.0f)
+        addOctagonalSection(body, 0.50f, 0.15f, 0.13f, 0.11f, 0.0f, -0.60f, 0.22f, 0.12f, 0.11f, 0.0f)
+        // twin engine pods at the rear
+        for (s in intArrayOf(-1, 1)) {
+            addOctagonalSection(body, -0.60f, 0.10f, 0.10f, 0.09f, 0.0f, -1.30f, 0.09f, 0.09f, 0.085f, 0.0f, centerX = s * 0.115f)
+        }
+        // side intakes under the wing roots
+        for (s in intArrayOf(-1, 1)) {
+            addSymmetricBoxAtX(body, centerX = s * 0.21f, zFront = 0.30f, zBack = -0.15f, xHalf = 0.055f, yTop = 0.0f, yBot = -0.115f)
+        }
+        // close-coupled canards
+        addWingPair(body, rootZFront = 0.62f, rootZBack = 0.42f, tipZFront = 0.46f, tipZBack = 0.36f, rootX = 0.13f, tipX = 0.42f, rootY = 0.07f, tipY = 0.08f, thickness = 0.018f)
+        // cropped delta wing
+        addWingPair(body, rootZFront = 0.32f, rootZBack = -1.15f, tipZFront = -0.62f, tipZBack = -1.02f, rootX = 0.20f, tipX = 1.02f, rootY = -0.01f, tipY = -0.02f, thickness = 0.032f)
+        // underwing stores and wingtip missiles
+        for (s in intArrayOf(-1, 1)) {
+            addMissileAt(canopy, centerX = s * 1.02f, centerY = -0.025f, zNose = -0.55f, zTail = -1.05f, radius = 0.020f)
+            addSymmetricBoxAtX(body, centerX = s * 0.62f, zFront = -0.25f, zBack = -0.75f, xHalf = 0.035f, yTop = -0.04f, yBot = -0.11f)
+        }
+        // fin
+        addFin(body, baseX = 0f, tipX = 0f, rootZFront = -0.55f, rootZBack = -1.28f, tipZFront = -1.02f, tipZBack = -1.36f, rootY = 0.12f, tipY = 0.58f, halfThick = 0.022f)
+        addBubbleCanopy(canopy, zFront = 0.98f, zPeak = 0.58f, zRear = 0.05f, baseY = 0.12f, peakY = 0.28f, maxHalfWidth = 0.10f)
+        for (s in intArrayOf(-1, 1)) addAfterburnerCone(burner, centerX = s * 0.115f, centerY = 0.0f, zStart = -1.30f, zTip = -1.80f, radiusStart = 0.075f)
+    }
+
+    /** Dassault Mirage 2000: pure tailless delta, single engine, ogival nose, shoulder intakes, tall fin, no canard. */
+    private fun buildMirage2000(body: MutableList<Float>, canopy: MutableList<Float>, burner: MutableList<Float>) {
+        addOctagonalSection(canopy, 1.50f, 0.001f, 0.001f, 0.001f, -0.01f, 1.10f, 0.07f, 0.065f, 0.06f, 0.0f)
+        addOctagonalSection(body, 1.10f, 0.07f, 0.065f, 0.06f, 0.0f, 0.40f, 0.16f, 0.14f, 0.12f, 0.0f)
+        addOctagonalSection(body, 0.40f, 0.16f, 0.14f, 0.12f, 0.0f, -1.00f, 0.17f, 0.14f, 0.12f, 0.0f)
+        addOctagonalSection(body, -1.00f, 0.17f, 0.14f, 0.12f, 0.0f, -1.30f, 0.12f, 0.11f, 0.11f, 0.0f)
+        // half-cone intake shoulders with shock cones
+        for (s in intArrayOf(-1, 1)) {
+            addSymmetricBoxAtX(body, centerX = s * 0.20f, zFront = 0.52f, zBack = 0.0f, xHalf = 0.045f, yTop = 0.10f, yBot = -0.06f)
+        }
+        // large delta wing, fully tailless
+        addWingPair(body, rootZFront = 0.42f, rootZBack = -1.30f, tipZFront = -0.62f, tipZBack = -1.30f, rootX = 0.17f, tipX = 0.93f, rootY = -0.02f, tipY = -0.03f, thickness = 0.034f)
+        for (s in intArrayOf(-1, 1)) {
+            addMissileAt(canopy, centerX = s * 0.93f, centerY = -0.04f, zNose = -0.60f, zTail = -1.28f, radius = 0.020f)
+            addSymmetricBoxAtX(body, centerX = s * 0.50f, zFront = -0.35f, zBack = -0.95f, xHalf = 0.035f, yTop = -0.05f, yBot = -0.12f)
+        }
+        // centreline tank
+        addSymmetricBoxAtX(body, centerX = 0f, zFront = -0.10f, zBack = -0.90f, xHalf = 0.04f, yTop = -0.12f, yBot = -0.18f)
+        addFin(body, baseX = 0f, tipX = 0f, rootZFront = -0.35f, rootZBack = -1.30f, tipZFront = -1.00f, tipZBack = -1.38f, rootY = 0.14f, tipY = 0.60f, halfThick = 0.022f)
+        addBubbleCanopy(canopy, zFront = 0.92f, zPeak = 0.55f, zRear = 0.05f, baseY = 0.13f, peakY = 0.28f, maxHalfWidth = 0.10f)
+        addAfterburnerCone(burner, centerX = 0f, centerY = 0f, zStart = -1.30f, zTip = -1.90f, radiusStart = 0.10f)
+    }
+
+    /** Lockheed C-130 Hercules: high straight wing, four turboprops, boxy hold, upswept rear ramp, conventional tail. */
+    private fun buildC130(body: MutableList<Float>, canopy: MutableList<Float>, burner: MutableList<Float>) {
+        addOctagonalSection(body, 1.20f, 0.04f, 0.04f, 0.04f, 0.0f, 1.00f, 0.16f, 0.17f, 0.15f, 0.02f)
+        addOctagonalSection(body, 1.00f, 0.16f, 0.17f, 0.15f, 0.02f, 0.80f, 0.22f, 0.22f, 0.20f, 0.02f)
+        addOctagonalSection(body, 0.80f, 0.22f, 0.22f, 0.20f, 0.02f, -0.62f, 0.22f, 0.22f, 0.20f, 0.02f)
+        // upswept rear ramp section
+        addOctagonalSection(body, -0.62f, 0.22f, 0.22f, 0.20f, 0.02f, -1.18f, 0.08f, 0.08f, 0.04f, 0.12f)
+        // cockpit glazing
+        addBubbleCanopy(canopy, zFront = 1.06f, zPeak = 0.94f, zRear = 0.80f, baseY = 0.17f, peakY = 0.26f, maxHalfWidth = 0.14f)
+        // straight high wing, thick
+        addWingPair(body, rootZFront = 0.22f, rootZBack = -0.22f, tipZFront = 0.10f, tipZBack = -0.26f, rootX = 0.20f, tipX = 1.63f, rootY = 0.21f, tipY = 0.21f, thickness = 0.05f)
+        // four turboprop nacelles with 4-blade props (static)
+        for (x in floatArrayOf(-0.95f, -0.50f, 0.50f, 0.95f)) {
+            addSymmetricBoxAtX(body, centerX = x, zFront = 0.42f, zBack = -0.16f, xHalf = 0.045f, yTop = 0.23f, yBot = 0.13f)
+            for (b in 0 until 4) {
+                val th = Math.toRadians(45.0 + 90.0 * b)
+                val dx = sin(th).toFloat(); val dy = cos(th).toFloat()
+                val px = -dy * 0.02f; val py = dx * 0.02f
+                addQuadDoubleSided(
+                    canopy,
+                    floatArrayOf(x + px, 0.18f + py, 0.435f),
+                    floatArrayOf(x + dx * 0.20f + px, 0.18f + dy * 0.20f + py, 0.435f),
+                    floatArrayOf(x + dx * 0.20f - px, 0.18f + dy * 0.20f - py, 0.435f),
+                    floatArrayOf(x - px, 0.18f - py, 0.435f)
+                )
+            }
+        }
+        // short turboprop exhaust stubs behind each nacelle
+        for (x in floatArrayOf(-0.95f, -0.50f, 0.50f, 0.95f)) addAfterburnerCone(burner, centerX = x, centerY = 0.18f, zStart = -0.16f, zTip = -0.30f, radiusStart = 0.03f)
+        // fuel pods under the outer wing
+        for (s in intArrayOf(-1, 1)) addSymmetricBoxAtX(body, centerX = s * 0.73f, zFront = 0.05f, zBack = -0.30f, xHalf = 0.04f, yTop = 0.19f, yBot = 0.08f)
+        // conventional tail: horizontal stabilizers sit on the rear fuselage, not on top of the fin (C-130 is not a T-tail)
+        addFin(body, baseX = 0f, tipX = 0f, rootZFront = -0.72f, rootZBack = -1.18f, tipZFront = -1.00f, tipZBack = -1.24f, rootY = 0.20f, tipY = 0.62f, halfThick = 0.025f)
+        addWingPair(body, rootZFront = -0.92f, rootZBack = -1.20f, tipZFront = -1.00f, tipZBack = -1.22f, rootX = 0.06f, tipX = 0.62f, rootY = 0.12f, tipY = 0.12f, thickness = 0.030f)
+        // main landing gear sponsons (belly fairings)
+        for (s in intArrayOf(-1, 1)) addSymmetricBoxAtX(body, centerX = s * 0.25f, zFront = 0.12f, zBack = -0.50f, xHalf = 0.06f, yTop = -0.10f, yBot = -0.24f)
+    }
+
+    /** CASA/Airbus C-295: high straight wing, two turboprops, slim hold, upswept ramp, conventional tail. */
+    private fun buildC295(body: MutableList<Float>, canopy: MutableList<Float>, burner: MutableList<Float>) {
+        addOctagonalSection(body, 1.20f, 0.04f, 0.04f, 0.04f, 0.0f, 1.00f, 0.14f, 0.15f, 0.13f, 0.02f)
+        addOctagonalSection(body, 1.00f, 0.14f, 0.15f, 0.13f, 0.02f, 0.80f, 0.19f, 0.19f, 0.17f, 0.02f)
+        addOctagonalSection(body, 0.80f, 0.19f, 0.19f, 0.17f, 0.02f, -0.55f, 0.19f, 0.19f, 0.17f, 0.02f)
+        addOctagonalSection(body, -0.55f, 0.19f, 0.19f, 0.17f, 0.02f, -1.20f, 0.06f, 0.07f, 0.04f, 0.12f)
+        addBubbleCanopy(canopy, zFront = 1.06f, zPeak = 0.94f, zRear = 0.80f, baseY = 0.15f, peakY = 0.24f, maxHalfWidth = 0.12f)
+        addWingPair(body, rootZFront = 0.22f, rootZBack = -0.20f, tipZFront = 0.12f, tipZBack = -0.22f, rootX = 0.18f, tipX = 1.27f, rootY = 0.19f, tipY = 0.19f, thickness = 0.05f)
+        for (x in floatArrayOf(-0.52f, 0.52f)) {
+            addSymmetricBoxAtX(body, centerX = x, zFront = 0.40f, zBack = -0.18f, xHalf = 0.05f, yTop = 0.21f, yBot = 0.10f)
+            for (b in 0 until 4) {
+                val th = Math.toRadians(45.0 + 90.0 * b)
+                val dx = sin(th).toFloat(); val dy = cos(th).toFloat()
+                val px = -dy * 0.02f; val py = dx * 0.02f
+                addQuadDoubleSided(
+                    canopy,
+                    floatArrayOf(x + px, 0.155f + py, 0.405f),
+                    floatArrayOf(x + dx * 0.19f + px, 0.155f + dy * 0.19f + py, 0.405f),
+                    floatArrayOf(x + dx * 0.19f - px, 0.155f + dy * 0.19f - py, 0.405f),
+                    floatArrayOf(x - px, 0.155f - py, 0.405f)
+                )
+            }
+            addAfterburnerCone(burner, centerX = x, centerY = 0.155f, zStart = -0.18f, zTip = -0.32f, radiusStart = 0.03f)
+        }
+        for (s in intArrayOf(-1, 1)) addSymmetricBoxAtX(body, centerX = s * 0.24f, zFront = 0.10f, zBack = -0.45f, xHalf = 0.05f, yTop = -0.08f, yBot = -0.20f)
+        addFin(body, baseX = 0f, tipX = 0f, rootZFront = -0.70f, rootZBack = -1.18f, tipZFront = -1.00f, tipZBack = -1.24f, rootY = 0.20f, tipY = 0.66f, halfThick = 0.025f)
+        addWingPair(body, rootZFront = -0.90f, rootZBack = -1.18f, tipZFront = -0.98f, tipZBack = -1.20f, rootX = 0.05f, tipX = 0.52f, rootY = 0.12f, tipY = 0.12f, thickness = 0.028f)
+    }
+
     private fun addOctagonalSection(
         out: MutableList<Float>,
         z0: Float,

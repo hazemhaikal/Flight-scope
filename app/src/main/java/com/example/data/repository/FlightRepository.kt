@@ -7,6 +7,7 @@ import com.example.domain.model.AcmiGpxAssociation
 import com.example.domain.model.FlightRecording
 import com.example.domain.model.GpxRecording
 import com.example.engine.acmi.Acmi2xParser
+import com.example.engine.convert.TrackFormatConverters
 import com.example.engine.acmi.AcmiParser
 import com.example.engine.gpx.GpxParser
 import kotlinx.coroutines.Dispatchers
@@ -177,7 +178,10 @@ class LocalFlightRepository(
     override suspend fun importGpxFromUri(uri: Uri): Result<GpxRecording> = withContext(Dispatchers.IO) {
         runCatching {
             val rawName = resolveDisplayName(uri) ?: "track_${System.currentTimeMillis()}.gpx"
-            val safeName = sanitizeGpxFileName(rawName)
+            val sourceIsConvertible = TrackFormatConverters.isConvertible(rawName)
+            val safeName = sanitizeGpxFileName(
+                if (sourceIsConvertible) rawName.substringBeforeLast('.') + ".gpx" else rawName
+            )
             val targetFile = uniqueTargetFile(gpxDir, safeName, "gpx")
             val tempFile = File.createTempFile("import_gpx_", ".tmp", context.cacheDir)
             try {
@@ -186,6 +190,34 @@ class LocalFlightRepository(
                         input.copyTo(output)
                     }
                 } ?: error("Unable to open selected GPX file stream.")
+
+                // KML and CSV tracks are converted to GPX text (streamed to a second temp file)
+                // so they use the same parser. Oversized inputs are rejected up front.
+                if (sourceIsConvertible) {
+                    require(tempFile.length() > 0L) { "Selected track file is empty." }
+                    require(tempFile.length() <= MAX_CONVERTIBLE_FILE_BYTES) {
+                        "File is larger than ${MAX_CONVERTIBLE_FILE_BYTES / (1024 * 1024)} MB. Split or simplify it."
+                    }
+                    val convertedFile = File.createTempFile("import_conv_", ".tmp", context.cacheDir)
+                    try {
+                        tempFile.inputStream().buffered().use { stream ->
+                            convertedFile.bufferedWriter(Charsets.UTF_8).use { writer ->
+                                if (TrackFormatConverters.isKml(rawName)) {
+                                    TrackFormatConverters.kmlToGpx(stream, writer)
+                                } else {
+                                    TrackFormatConverters.csvToGpx(
+                                        stream,
+                                        writer,
+                                        rawName.substringBeforeLast('.').replace('_', ' ').ifBlank { "CSV track" }
+                                    )
+                                }
+                            }
+                        }
+                        convertedFile.copyTo(tempFile, overwrite = true)
+                    } finally {
+                        convertedFile.delete()
+                    }
+                }
 
                 val fileSize = tempFile.length()
                 require(fileSize > 0L) { "Selected GPX file is empty." }
@@ -303,6 +335,10 @@ class LocalFlightRepository(
     private fun sanitizeAcmiFileName(name: String): String {
         val clean = name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         return if (acmiParser.canParse(clean)) clean else "$clean.txt.acmi"
+    }
+
+    private companion object {
+        const val MAX_CONVERTIBLE_FILE_BYTES = 150L * 1024L * 1024L
     }
 
     private fun sanitizeGpxFileName(name: String): String {

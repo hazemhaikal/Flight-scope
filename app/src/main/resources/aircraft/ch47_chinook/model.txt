@@ -1,0 +1,6 @@
+atlas atlas.jpg
+body body.f32
+rotor rotor0.f32 0.03358 0.42512 -0.63855 0.0000 1.0000 0.0000 14.000
+rotor rotor1.f32 0.03325 0.23782 1.04978 0.0000 1.0000 0.0000 -14.000
+nav -0.269 0.000 -0.225 0.269 0.000 -0.225 0.000 0.403 -1.069
+credit CH-47 model: "Helicopter Low Poly - Chinook CH-47" by Machine Meza (maurib98) . Source: https://sketchfab.com/3d-models/helicopter-low-poly-chinook-ch-47-72b5123bda964e9aa5343384734977e2

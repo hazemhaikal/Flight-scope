@@ -128,9 +128,8 @@ fun VerticalProfileCard(
                     Text(
                         text = String.format(
                             Locale.US,
-                            "Dist: %.2f km (%.2f NM)",
-                            activePoint.distanceKm,
-                            activePoint.distanceKm * 0.539957
+                            "Dist: %s",
+                            com.example.domain.geo.UnitDisplay.distanceKm(activePoint.distanceKm)
                         ),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
                         color = HudCyan
@@ -138,9 +137,8 @@ fun VerticalProfileCard(
                     Text(
                         text = String.format(
                             Locale.US,
-                            "Alt: %.0f m (%,d ft MSL)",
-                            activePoint.y,
-                            (activePoint.y * 3.28084).toInt()
+                            "Alt: %s MSL",
+                            com.example.domain.geo.UnitDisplay.altitudeM(activePoint.y)
                         ),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
                         color = AvionicsGreen

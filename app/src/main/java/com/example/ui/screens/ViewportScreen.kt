@@ -41,6 +41,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import com.example.ui.ViewportFullscreenState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -104,6 +117,7 @@ fun ViewportScreen(
     onForward10s: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onToggleGpxTimestampSync: (String) -> Unit,
+    onAssociateGpx: (acmiId: String, gpxId: String, syncByTimestamp: Boolean) -> Unit = { _, _, _ -> },
     onOpenLibrary: () -> Unit,
     onRequestImportAcmi: () -> Unit,
     onRequestImportGpx: () -> Unit,
@@ -129,6 +143,30 @@ fun ViewportScreen(
     var showDiagnosticsDialog by remember { mutableStateOf(false) }
     var showCustomizeAircraftDialog by remember { mutableStateOf(false) }
     var showCustomizeGpxDialog by remember { mutableStateOf(false) }
+
+    val fullscreen = ViewportFullscreenState.active && uiState.hasActiveRecording
+    val hostView = LocalView.current
+    DisposableEffect(fullscreen) {
+        val win = (hostView.context as? android.app.Activity)?.window
+        if (win != null) {
+            val ctl = WindowCompat.getInsetsController(win, hostView)
+            if (fullscreen) {
+                ctl.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                ctl.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                ctl.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose { }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            ViewportFullscreenState.active = false
+            val win = (hostView.context as? android.app.Activity)?.window
+            if (win != null) WindowCompat.getInsetsController(win, hostView).show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    BackHandler(enabled = fullscreen) { ViewportFullscreenState.active = false }
 
     if (!uiState.hasActiveRecording) {
         Column(
@@ -207,6 +245,84 @@ fun ViewportScreen(
     val linkedGpx = uiState.associatedGpx
     val selectableGpx = uiState.activeTargetGpx
 
+    if (fullscreen) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .background(ObsidianBg)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+        ) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                FlightViewport3D(
+                    recording = activeFlight,
+                    gpxRecording = uiState.displayedGpx,
+                    gpxCurrentPoint = uiState.currentGpxPoint,
+                    selectedGpxTrackIndex = uiState.selectedGpxTrackIndex,
+                    gpxOverlayAllowed = uiState.canOverlayGpxInScene,
+                    playback = playback,
+                    onOrbitDrag = onOrbitDrag,
+                    onPanDrag = onPanDrag,
+                    onPinchZoom = onPinchZoom,
+                    onToggleGestureMode = onToggleGestureMode,
+                    onResetCamera = onResetCamera,
+                    onSelectAircraft = onSelectAircraft,
+                    onRequestImportAcmi = onRequestImportAcmi,
+                    onRequestImportGpx = onRequestImportGpx,
+                    onDiagnosticsUpdated = {
+                        diagnostics = it
+                        onDiagnosticsUpdated(it)
+                    },
+                    mapLayer = uiState.selectedMapLayer,
+                    isOfflineEffective = uiState.mapForceOfflineMode,
+                    cacheManager = cacheManager,
+                    onSelectMapLayer = onSelectMapLayer,
+                    onCycleTerrainRelief = onCycleTerrainRelief,
+                    onCycleAircraftScale = onCycleAircraftScale,
+                    onCycleGroundCalibration = onCycleGroundCalibration,
+                    isFullscreen = true,
+                    onToggleFullscreen = { ViewportFullscreenState.active = false }
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(HudPanelSurface)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier.size(36.dp).testTag("fullscreen_play_pause")
+                ) {
+                    Icon(
+                        imageVector = if (playback.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (playback.isPlaying) "Pause" else "Play",
+                        tint = HudCyan
+                    )
+                }
+                val dur = uiState.activeDurationSeconds.coerceAtLeast(1.0)
+                Slider(
+                    value = playback.currentTimeSeconds.toFloat().coerceIn(0f, dur.toFloat()),
+                    onValueChange = { onSeek(it.toDouble()) },
+                    valueRange = 0f..dur.toFloat(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = HudCyan,
+                        activeTrackColor = HudCyan,
+                        inactiveTrackColor = RadarGridLine
+                    ),
+                    modifier = Modifier.weight(1f).testTag("fullscreen_scrubber")
+                )
+                Text(
+                    text = "%d:%02d".format((playback.currentTimeSeconds / 60).toInt(), (playback.currentTimeSeconds % 60).toInt()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(start = 6.dp, end = 4.dp)
+                )
+            }
+        }
+        return
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -278,7 +394,8 @@ fun ViewportScreen(
                             onSelectMapLayer = onSelectMapLayer,
                             onCycleTerrainRelief = onCycleTerrainRelief,
                             onCycleAircraftScale = onCycleAircraftScale,
-                            onCycleGroundCalibration = onCycleGroundCalibration
+                            onCycleGroundCalibration = onCycleGroundCalibration,
+                            onToggleFullscreen = { ViewportFullscreenState.active = true }
                         )
                     }
                 }
@@ -302,6 +419,12 @@ fun ViewportScreen(
                             currentTimeSeconds = playback.currentTimeSeconds,
                             onOpenCustomizeAircraft = { showCustomizeAircraftDialog = true }
                         )
+                        if (linkedGpx == null && uiState.gpxRecordings.isNotEmpty()) {
+                            com.example.ui.components.UnlinkedGpxCard(
+                                gpxFiles = uiState.gpxRecordings,
+                                onLink = { onAssociateGpx(activeFlight.id, it.id, true) }
+                            )
+                        }
                         if (linkedGpx != null) {
                             GpxTrackSelectorRow(
                                 gpx = linkedGpx,
@@ -452,7 +575,8 @@ fun ViewportScreen(
                         onSelectMapLayer = onSelectMapLayer,
                         onCycleTerrainRelief = onCycleTerrainRelief,
                         onCycleAircraftScale = onCycleAircraftScale,
-                        onCycleGroundCalibration = onCycleGroundCalibration
+                        onCycleGroundCalibration = onCycleGroundCalibration,
+                        onToggleFullscreen = { ViewportFullscreenState.active = true }
                     )
                 }
 
@@ -464,6 +588,12 @@ fun ViewportScreen(
                         currentTimeSeconds = playback.currentTimeSeconds,
                         onOpenCustomizeAircraft = { showCustomizeAircraftDialog = true }
                     )
+                    if (linkedGpx == null && uiState.gpxRecordings.isNotEmpty()) {
+                            com.example.ui.components.UnlinkedGpxCard(
+                                gpxFiles = uiState.gpxRecordings,
+                                onLink = { onAssociateGpx(activeFlight.id, it.id, true) }
+                            )
+                        }
                     if (linkedGpx != null) {
                         GpxTelemetryPanel(
                             track = uiState.activeGpxTrack,
@@ -864,7 +994,7 @@ private fun AircraftSelectorRow(
 }
 
 @Composable
-private fun CustomizeAircraftDialog(
+internal fun CustomizeAircraftDialog(
     tracks: List<AircraftTrack>,
     initialTrack: AircraftTrack,
     onSelectTrack: (String) -> Unit,
@@ -1019,6 +1149,14 @@ private fun CustomizeAircraftDialog(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = TextSecondary
                                     )
+                                    com.example.engine.render3d.TexturedAircraftModel.forShape(shapeOption)?.let { texModelForCredit ->
+                                        Text(
+                                            text = texModelForCredit.creditLine,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary,
+                                            modifier = Modifier.testTag("model_credit_${shapeOption.id}")
+                                        )
+                                    }
                                 }
                                 if (isSelected) {
                                     Text(
@@ -1225,6 +1363,14 @@ private fun CustomizeGpxAircraftDialog(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = TextSecondary
                                     )
+                                    com.example.engine.render3d.TexturedAircraftModel.forShape(shapeOption)?.let { texModelForCredit ->
+                                        Text(
+                                            text = texModelForCredit.creditLine,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary,
+                                            modifier = Modifier.testTag("model_credit_${shapeOption.id}")
+                                        )
+                                    }
                                 }
                                 if (isSelected) {
                                     Text(

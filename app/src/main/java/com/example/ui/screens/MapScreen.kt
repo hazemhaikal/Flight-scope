@@ -979,28 +979,17 @@ private fun MapTelemetryStrip(
 
     when {
         sample != null -> {
-            coordLabel = String.format(
-                Locale.US,
-                "%.5f°, %.5f°",
-                sample.latitude,
-                sample.longitude
-            )
+            coordLabel = com.example.domain.geo.CoordinateDisplay.format(sample.latitude, sample.longitude)
             elevLabel = String.format(
                 Locale.US,
-                "%.0f m (%,d ft)",
-                sample.altitudeMeters,
-                sample.altitudeFeet.roundToInt()
+                "%s",
+                com.example.domain.geo.UnitDisplay.altitudeM(sample.altitudeMeters)
             )
         }
         gpxPoint != null -> {
-            coordLabel = String.format(
-                Locale.US,
-                "%.5f°, %.5f°",
-                gpxPoint.latitude,
-                gpxPoint.longitude
-            )
+            coordLabel = com.example.domain.geo.CoordinateDisplay.format(gpxPoint.latitude, gpxPoint.longitude)
             elevLabel = gpxPoint.elevationMeters?.let { m ->
-                String.format(Locale.US, "%.0f m (%,d ft)", m, (m * 3.28084).roundToInt())
+                com.example.domain.geo.UnitDisplay.altitudeM(m)
             } ?: "No recorded elevation"
         }
         uiState.activeFlight != null -> {
